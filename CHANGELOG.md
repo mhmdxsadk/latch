@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.1](https://github.com/mhmdxsadk/latch/compare/v0.31.0...v0.31.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **telegram:** keep agent going after approved change ([ab6f24c](https://github.com/mhmdxsadk/latch/commit/ab6f24cf33fa24b56fa96977074d7f2824963d80))
+
 ## [0.31.0](https://github.com/mhmdxsadk/latch/compare/v0.30.0...v0.31.0) (2026-11-05)
 
 
