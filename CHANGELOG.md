@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/mhmdxsadk/latch/compare/v0.31.1...v0.31.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **telegram:** edit one status note instead of sending new ones ([fdcfe72](https://github.com/mhmdxsadk/latch/commit/fdcfe72f62141c0630719b278361bc28d95fd8a5))
+
 ## [0.31.1](https://github.com/mhmdxsadk/latch/compare/v0.31.0...v0.31.1) (2026-12-02)
 
 
