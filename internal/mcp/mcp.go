@@ -243,7 +243,10 @@ func NewServer(d *Deps) *sdk.Server {
 			"(stop, start, docker_compose_up, file edits, creates and restores, http_request) waits for the server owner's " +
 			"approval. A change tool returns a request id: when its status is " +
 			"\"pending\", tell the user the id and check request_status later. Never claim a change happened until " +
-			"request_status says \"done\". There are no arbitrary commands.",
+			"request_status says \"done\". A task often needs several changes: file the ones that do not depend on each other " +
+			"together, and when a later step needs an earlier one to finish, wait for the owner's decision, which reaches you as an " +
+			"automatic message, then carry on with the remaining steps until the whole task is done. " +
+			"There are no arbitrary commands.",
 	})
 	registerHost(s, d)
 	registerDocker(s, d)

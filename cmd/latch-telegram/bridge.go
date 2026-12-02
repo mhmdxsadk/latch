@@ -304,7 +304,8 @@ func outcome(r approval.Request) string {
 		}
 	}
 	if r.Status == approval.StatusDone || r.Status == approval.StatusFailed {
-		s += "\nCheck whether the problem is fixed and tell the owner."
+		s += "\nCheck that it worked. If the owner asked for more than this one change, carry on with the next step of their request now; " +
+			"tell the owner only when all of it is done or you are blocked."
 	}
 	return s
 }

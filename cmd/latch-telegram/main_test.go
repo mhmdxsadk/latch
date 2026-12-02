@@ -397,7 +397,7 @@ func TestOutcome(t *testing.T) {
 	r := approval.Request{ID: 3, Action: "docker_stop", Resource: approval.Resource{Type: "container", Name: "web"},
 		Status: approval.StatusDone, DecidedBy: &uid, Result: &approval.Result{Summary: "stopped", Details: []string{"state exited"}}}
 	got := outcome(r)
-	want := "Automatic message: The owner approved request 3 (docker_stop on container web). It finished: done. Result: stopped\nstate exited\nCheck whether the problem is fixed and tell the owner."
+	want := "Automatic message: The owner approved request 3 (docker_stop on container web). It finished: done. Result: stopped\nstate exited\nCheck that it worked. If the owner asked for more than this one change, carry on with the next step of their request now; tell the owner only when all of it is done or you are blocked."
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
