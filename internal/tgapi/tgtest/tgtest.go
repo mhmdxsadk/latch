@@ -349,7 +349,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, m := range s.sent {
-			if m.ID == body.MessageID && m.Chat == body.ChatID {
+			if m.ID == body.MessageID && m.Chat == body.ChatID && !m.Deleted {
 				var kb tgapi.Keyboard
 				if body.Markup != nil && len(body.Markup.Keyboard) > 0 {
 					kb = body.Markup.Keyboard

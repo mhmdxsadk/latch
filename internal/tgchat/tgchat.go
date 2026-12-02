@@ -158,6 +158,10 @@ type index struct {
 	Threads []thread `json:"sessions,omitempty"` // key kept: renaming it would orphan saved indexes
 	// Loose are screen messages sent while no thread was active.
 	Loose []int64 `json:"loose,omitempty"`
+	// Status is the one note /new, /settle, /clear and reopening a thread
+	// keep editing (0: none yet). It is never in a message list, so clearing
+	// the screen does not delete it.
+	Status int64 `json:"status,omitempty"`
 }
 
 // New loads the chat state (a missing file is an empty state).

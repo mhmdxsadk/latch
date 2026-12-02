@@ -108,8 +108,9 @@ func (h *convHarness) waitAllNoted() {
 		for _, id := range h.chat.screen() {
 			noted[id] = true
 		}
+		status := h.chat.statusID() // never tracked on purpose
 		for _, m := range h.tg.Visible() {
-			if !noted[m.ID] {
+			if !noted[m.ID] && m.ID != status {
 				return false
 			}
 		}
@@ -121,9 +122,8 @@ func (h *convHarness) waitAllNoted() {
 func (h *convHarness) newThread() {
 	h.t.Helper()
 	h.waitAllNoted()
-	n := len(h.tg.Sent())
 	h.say("/new")
-	tgtest.WaitFor(h.t, "the /new note", func() bool { return len(h.tg.Sent()) > n })
+	tgtest.WaitFor(h.t, "the /new note", func() bool { return slices.Contains(h.visibleTexts(), "New thread.") })
 	h.waitAllNoted()
 }
 
@@ -240,7 +240,7 @@ func TestThreadsListsAndResumesWithTheHistory(t *testing.T) {
 	h.press(list, 1)
 	tgtest.WaitFor(t, "the resume note", func() bool {
 		v := h.visibleTexts()
-		return len(v) > 0 && strings.HasPrefix(v[len(v)-1], "Back in: is caddy up?")
+		return slices.ContainsFunc(v, func(s string) bool { return strings.HasPrefix(s, "Back in: is caddy up?") })
 	})
 	// The screen shows the first thread again, nothing of the second.
 	var shown strings.Builder
@@ -353,7 +353,7 @@ func TestPruningSparesTheActiveThread(t *testing.T) {
 	h.press(list, len(list.Keyboard)-1)
 	tgtest.WaitFor(t, "the resume note", func() bool {
 		v := h.visibleTexts()
-		return len(v) > 0 && strings.HasPrefix(v[len(v)-1], "Back in: later 0")
+		return slices.ContainsFunc(v, func(s string) bool { return strings.HasPrefix(s, "Back in: later 0") })
 	})
 	resumed := h.chat.index.Active
 	h.clock.Advance(time.Hour)
@@ -400,7 +400,7 @@ func TestAQuietThreadIsLeftAfterThreeDays(t *testing.T) {
 	h.press(list, 1)
 	tgtest.WaitFor(t, "the resume note", func() bool {
 		v := h.visibleTexts()
-		return len(v) > 0 && strings.HasPrefix(v[len(v)-1], "Back in: first")
+		return slices.ContainsFunc(v, func(s string) bool { return strings.HasPrefix(s, "Back in: first") })
 	})
 	h.clock.Advance(IdleAfter - time.Minute)
 	h.ask("back")
@@ -530,6 +530,12 @@ func (c *Chat) screen() []int64 {
 		ids = append(ids, s.Messages...)
 	}
 	return ids
+}
+
+func (c *Chat) statusID() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.index.Status
 }
 
 func (c *Chat) busy() bool {
@@ -663,10 +669,16 @@ func TestSettleClearsTheScreenAndKeepsTheThread(t *testing.T) {
 	h.press(list, 1)
 	tgtest.WaitFor(t, "the resume note", func() bool {
 		v := h.visibleTexts()
-		return len(v) > 0 && strings.HasPrefix(v[len(v)-1], "Back in: is caddy up?")
+		return slices.ContainsFunc(v, func(s string) bool { return strings.HasPrefix(s, "Back in: is caddy up?") })
 	})
 	if s := h.threads()[0]; !s.Settled.IsZero() || h.chat.index.Active != first.ID {
 		t.Errorf("reopening left %+v active %q", s, h.chat.index.Active)
+	}
+	// Reopening edits the status note too: no "Settled" note stays above it.
+	for _, text := range h.visibleTexts() {
+		if strings.HasPrefix(text, "Settled") {
+			t.Errorf("the old note is still on screen: %q", text)
+		}
 	}
 	h.ask("one more thing")
 	if last := h.run.Calls()[len(h.run.Calls())-1]; last.thread != first.ID {
@@ -699,5 +711,117 @@ func TestQuietThreadsCountAsSettled(t *testing.T) {
 	list = h.picker()
 	if !strings.HasSuffix(list.Keyboard[0][0].Text, " - settled") || !strings.HasSuffix(list.Keyboard[1][0].Text, " - settled") {
 		t.Errorf("list %+v", list.Keyboard)
+	}
+}
+
+// notes returns the bot's status notes on screen: everything that is not an
+// answer or a quoted question.
+func (h *convHarness) notes() []tgtest.Sent {
+	var out []tgtest.Sent
+	for _, m := range h.tg.Visible() {
+		if m.ID == h.chat.statusID() {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func TestOneStatusNoteIsEditedNotRepeated(t *testing.T) {
+	h := newConvHarness(t)
+	h.ask("first")
+	h.waitAllNoted()
+	h.say("/settle")
+	n := h.notes()
+	if len(n) != 1 || !strings.HasPrefix(n[0].Text, "Settled: first") {
+		t.Fatalf("after /settle: %+v", n)
+	}
+	id := n[0].ID
+
+	h.ask("second")
+	h.waitAllNoted()
+	h.say("/clear")
+	h.ask("third")
+	h.waitAllNoted()
+	h.say("/new")
+	h.ask("fourth")
+	h.waitAllNoted()
+	h.say("/settle")
+
+	// One message was sent for all four commands and edited after that.
+	if got := h.visibleTexts(); len(got) != 1 || !strings.HasPrefix(got[0], "Settled: fourth") {
+		t.Fatalf("screen after four commands: %q", got)
+	}
+	last := h.notes()[0]
+	if last.ID != id || last.Edits < 3 || h.tg.Deleted(id) {
+		t.Errorf("the note %d became %+v (deleted %v)", id, last, h.tg.Deleted(id))
+	}
+	if len(last.Entities) != 1 || last.Entities[0].Type != "italic" {
+		t.Errorf("the note is not italic: %+v", last.Entities)
+	}
+	for _, m := range h.tg.Sent() {
+		if m.ID != id && (strings.HasPrefix(m.Text, "Settled") || strings.HasPrefix(m.Text, "Cleared") || m.Text == "New thread.") {
+			t.Errorf("a second note was sent: %+v", m)
+		}
+	}
+}
+
+// A note older than 48 hours cannot be deleted, so it must never be in the
+// list of messages to delete: it is edited instead, and the owner is not
+// told that old messages stay.
+func TestAnOldStatusNoteIsEditedNotLeftBehind(t *testing.T) {
+	h := newConvHarness(t)
+	h.ask("first")
+	h.waitAllNoted()
+	h.say("/settle")
+	id := h.chat.statusID()
+	h.tg.MarkTooOld(id) // three days later
+	h.clock.Advance(72 * time.Hour)
+
+	h.ask("second")
+	h.waitAllNoted()
+	h.say("/settle")
+	n := h.notes()
+	if len(n) != 1 || n[0].ID != id || !strings.HasPrefix(n[0].Text, "Settled: second") || strings.Contains(n[0].Text, "48 hours") {
+		t.Fatalf("notes %+v", n)
+	}
+	if got := h.visibleTexts(); len(got) != 1 {
+		t.Errorf("screen: %q", got)
+	}
+}
+
+func TestStatusNoteIsSentAgainWhenTelegramLostIt(t *testing.T) {
+	h := newConvHarness(t)
+	h.ask("first")
+	h.waitAllNoted()
+	h.say("/settle")
+	id := h.chat.statusID()
+	// The owner cleared the chat history by hand.
+	if err := h.tg.Client().DeleteMessages(context.Background(), owner, []int64{id}); err != nil {
+		t.Fatal(err)
+	}
+	h.say("/clear")
+	n := h.notes()
+	if len(n) != 1 || n[0].ID == id || n[0].Text != "Cleared." {
+		t.Fatalf("notes %+v (the lost one was %d)", n, id)
+	}
+	if got := h.visibleTexts(); len(got) != 1 {
+		t.Errorf("screen: %q", got)
+	}
+}
+
+func TestStatusNoteSurvivesARestart(t *testing.T) {
+	h := newConvHarness(t)
+	h.say("/new")
+	id := h.chat.statusID()
+	if id == 0 {
+		t.Fatal("no status note remembered")
+	}
+	again := h.newChat(time.Minute)
+	if again.statusID() != id {
+		t.Fatalf("after a restart the note is %d, not %d", again.statusID(), id)
+	}
+	again.status(context.Background(), "Cleared.")
+	if n := h.notes(); len(n) != 1 || n[0].ID != id || n[0].Text != "Cleared." {
+		t.Errorf("notes %+v", n)
 	}
 }

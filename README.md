@@ -231,6 +231,11 @@ action itself. After your decision, the agent can check the result.
 - `/login` signs the model provider in. It exists when `agent.login` is set.
 - `/help` lists commands.
 
+`/new`, `/settle`, `/clear` and reopening a thread share one status note. Latch
+edits it each time instead of sending another, because Telegram cannot delete
+messages older than 48 hours and a new note per thread would pile up. If you
+clear the chat history by hand, the next command sends a fresh note.
+
 Enable `agent.images` for photos and JPEG or PNG files only if the model
 supports images. Albums arrive as one turn. Images go to the model provider
 and remain in the thread database until Latch deletes the thread;

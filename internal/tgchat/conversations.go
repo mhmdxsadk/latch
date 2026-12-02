@@ -445,7 +445,7 @@ func (c *Chat) clear(ctx context.Context, cmdMessage int64) {
 	if c.clearScreen(ctx, screen) > 0 {
 		text += " Telegram only deletes messages from the last 48 hours, so some older ones stay."
 	}
-	c.say(ctx, text)
+	c.status(ctx, text)
 }
 
 // leave clears the screen, which is everything the owner and the bot said in
@@ -477,7 +477,36 @@ func (c *Chat) leave(ctx context.Context, cmdMessage int64, settle bool) {
 	if c.clearScreen(ctx, screen) > 0 {
 		text += " Telegram only deletes messages from the last 48 hours, so some older ones stay."
 	}
-	c.say(ctx, text)
+	c.status(ctx, text)
+}
+
+// status shows text as the chat's one status note. Telegram deletes nothing
+// older than 48 hours, so a note sent each time would pile up on screen, one
+// per thread. The note is edited in place instead, and a new one is sent only
+// when there is none yet or Telegram no longer has it. It is not tracked, so
+// clearing the screen leaves it in place.
+func (c *Chat) status(ctx context.Context, text string) {
+	c.mu.Lock()
+	id := c.index.Status
+	c.mu.Unlock()
+	if id != 0 {
+		err := c.o.Bot.Edit(ctx, c.o.Chat, id, note(text), nil)
+		if err == nil {
+			return
+		}
+		c.o.Logger.Debug("editing the status note failed; sending a new one", "err", err)
+	}
+	m, err := c.o.Bot.Send(ctx, c.o.Chat, note(text), nil)
+	if err != nil {
+		c.o.Logger.Warn("sending failed", "err", err)
+		return
+	}
+	c.mu.Lock()
+	c.index.Status = m.MessageID
+	if err := c.saveLocked(); err != nil {
+		c.o.Logger.Warn("saving the chat state failed", "err", err)
+	}
+	c.mu.Unlock()
 }
 
 // threadList sends the kept threads as buttons: the open ones, then
@@ -531,28 +560,30 @@ func (c *Chat) HandlePress(ctx context.Context, cb tgapi.CallbackQuery) bool {
 	if err := c.o.Bot.Answer(ctx, cb.ID, ""); err != nil {
 		c.o.Logger.Warn("answering a button failed", "err", err)
 	}
-	label, found := c.resume(ctx, id, listMessage)
-	if !found {
+	label, switched, found := c.resume(ctx, id, listMessage)
+	switch {
+	case !found:
 		c.say(ctx, "That thread is no longer in the list.")
-		return true
+	case !switched:
+		c.say(ctx, "Back in: "+label) // already the active thread: nothing was cleared
 	}
-	c.say(ctx, "Back in: "+label)
 	return true
 }
 
 // resume makes thread id the active one, open again if it was
-// settled: it clears the screen and shows the thread's earlier
-// messages. It reports whether id exists.
-func (c *Chat) resume(ctx context.Context, id string, extra int64) (label string, ok bool) {
+// settled: it clears the screen, says "Back in" in the status note and shows
+// the thread's earlier messages. It reports whether it switched (not when id
+// is already the active thread) and whether id exists.
+func (c *Chat) resume(ctx context.Context, id string, extra int64) (label string, switched, ok bool) {
 	c.mu.Lock()
 	i := slices.IndexFunc(c.index.Threads, func(s thread) bool { return s.ID == id })
 	if i < 0 {
 		c.mu.Unlock()
-		return "", false
+		return "", false, false
 	}
 	if c.index.Active == id {
 		c.mu.Unlock()
-		return c.index.Threads[i].label(c.o.Location), true
+		return c.index.Threads[i].label(c.o.Location), false, true
 	}
 	screen := append(c.screenLocked(), extra)
 	target := &c.index.Threads[i]
@@ -568,6 +599,7 @@ func (c *Chat) resume(ctx context.Context, id string, extra int64) (label string
 
 	c.stopRunning()
 	c.clearScreen(ctx, screen)
+	c.status(ctx, "Back in: "+label)
 	c.replay(ctx, id)
-	return label, true
+	return label, true, true
 }
