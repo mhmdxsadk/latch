@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/mhmdxsadk/latch/compare/v0.31.2...v0.32.0) (2026-12-06)
+
+
+### Features
+
+* **telegram:** review changes, run safe ones unasked ([367c9e2](https://github.com/mhmdxsadk/latch/commit/367c9e233278ca80a5df040050fa315901239b6f))
+
 ## [0.31.2](https://github.com/mhmdxsadk/latch/compare/v0.31.1...v0.31.2) (2026-12-02)
 
 
