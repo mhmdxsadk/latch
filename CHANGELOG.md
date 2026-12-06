@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.1](https://github.com/mhmdxsadk/latch/compare/v0.32.0...v0.32.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **telegram:** log why a review gave no answer ([9325023](https://github.com/mhmdxsadk/latch/commit/93250239fcfe2cf0d0eb31d4aa6b3010771ecf5b))
+
 ## [0.32.0](https://github.com/mhmdxsadk/latch/compare/v0.31.2...v0.32.0) (2026-12-06)
 
 
