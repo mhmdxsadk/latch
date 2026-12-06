@@ -276,7 +276,8 @@ What decides, in order:
 A change the review approved shows "approved automatically" in its message,
 the agent is told how it ended like after your own tap, and the request
 records `decided_via: auto`. The reviewer's reason goes to the
-`latch-telegram` log (`journalctl -u latch-telegram`). Blocked paths,
+`latch-telegram` log (`journalctl -u latch-telegram`), and so does the cause
+when a review fails, times out or gives an answer that cannot be read. Blocked paths,
 excluded containers, backups and the audit log work as before; the review only
 replaces your tap.
 

@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"slices"
 	"strings"
@@ -68,6 +69,9 @@ type Judge struct {
 	Owner func() []string
 	// Timeout bounds one review (DefaultTimeout when zero).
 	Timeout time.Duration
+	// Logger receives why a review did not produce an answer (the reviewer's
+	// own error), which the owner's chat never shows. May be nil.
+	Logger *slog.Logger
 }
 
 // Review returns the verdict for r. It never returns an error: whatever goes
@@ -97,18 +101,36 @@ func (j *Judge) Review(ctx context.Context, r approval.Request) Verdict {
 	out, err := j.Ask(cctx, prompt)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || cctx.Err() != nil:
+		j.warn("the review timed out", r, err)
 		return Verdict{Reason: "the automatic check timed out"}
 	case err != nil:
+		j.warn("the review failed", r, err)
 		return Verdict{Reason: "the automatic check failed"}
 	}
-	return Parse(out)
+	v := Parse(out)
+	if !v.Safe && v.Reason == unclearReason {
+		// The model answered, but not in the one-line form. Its words are
+		// the owner's business, not the chat's: keep a short head in the log.
+		j.warn("the review gave no clear answer", r, errors.New(textsafe.Head(textsafe.Line(out), 200)))
+	}
+	return v
 }
+
+func (j *Judge) warn(msg string, r approval.Request, err error) {
+	if j.Logger == nil {
+		return
+	}
+	j.Logger.Warn(msg, "id", r.ID, "action", r.Action, "resource", r.Resource.Name, "err", err)
+}
+
+// unclearReason is the reason shown when the reviewer's answer cannot be read.
+const unclearReason = "the automatic check gave no clear answer"
 
 // Parse reads the reviewer's answer. Only a single line that starts with SAFE
 // or ASK, in any case, counts; anything else asks the owner.
 func Parse(out string) Verdict {
 	out = strings.TrimSpace(out)
-	unclear := Verdict{Reason: "the automatic check gave no clear answer"}
+	unclear := Verdict{Reason: unclearReason}
 	if out == "" || strings.ContainsAny(out, "\r\n") || len(out) > 400 {
 		return unclear
 	}

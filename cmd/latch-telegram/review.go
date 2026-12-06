@@ -44,6 +44,7 @@ func newReviewer(a *AgentConfig, acct tgchat.Account, threadDir string, owner fu
 		},
 		Owner:   func() []string { return owner(reviewMessages) },
 		Timeout: time.Duration(a.Review.Timeout),
+		Logger:  log,
 	}
 }
 

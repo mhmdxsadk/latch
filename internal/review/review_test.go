@@ -1,8 +1,10 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -138,4 +140,34 @@ func TestReviewSafeAndFloorSkipsTheModel(t *testing.T) {
 	if v := j.Review(context.Background(), req("http_request", "http", "x")); v.Safe || calls != 1 {
 		t.Errorf("a floor change reached the model or passed: %+v, %d calls", v, calls)
 	}
+}
+
+func TestReviewLogsWhyItCouldNotAnswer(t *testing.T) {
+	r := req("docker_restart", "container", "jellyfin")
+	cases := []struct {
+		name string
+		ask  func(context.Context, string) (string, error)
+		want string
+	}{
+		{"error", func(context.Context, string) (string, error) { return "", errors.New("exit status 1: model not found") }, "model not found"},
+		{"garbage", func(context.Context, string) (string, error) { return "I think it is fine", nil }, "I think it is fine"},
+	}
+	for _, tc := range cases {
+		var buf bytes.Buffer
+		j := &Judge{Ask: tc.ask, Logger: slog.New(slog.NewTextHandler(&buf, nil))}
+		if v := j.Review(context.Background(), r); v.Safe {
+			t.Fatalf("%s: a failed review approved", tc.name)
+		}
+		if got := buf.String(); !strings.Contains(got, tc.want) || !strings.Contains(got, "jellyfin") {
+			t.Errorf("%s: the log lacks the cause: %q", tc.name, got)
+		}
+	}
+	// A clear answer logs nothing here, and a nil logger is fine.
+	var buf bytes.Buffer
+	ok := &Judge{Ask: func(context.Context, string) (string, error) { return "SAFE: fine", nil }, Logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	if v := ok.Review(context.Background(), r); !v.Safe || buf.Len() != 0 {
+		t.Errorf("%+v, log %q", v, buf.String())
+	}
+	quiet := &Judge{Ask: func(context.Context, string) (string, error) { return "", errors.New("boom") }}
+	quiet.Review(context.Background(), r)
 }
