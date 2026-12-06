@@ -825,3 +825,25 @@ func TestStatusNoteSurvivesARestart(t *testing.T) {
 		t.Errorf("notes %+v", n)
 	}
 }
+
+func TestOwnerMessagesAreTheOwnersLatestInTheActiveThread(t *testing.T) {
+	h := newConvHarness(t)
+	if got := h.chat.OwnerMessages(3); got != nil {
+		t.Fatalf("messages without a thread: %v", got)
+	}
+	h.ask("first")
+	id := h.threads()[0].ID
+	h.chat.appendHistory(id, "agent", "an answer")
+	h.chat.appendHistory(id, "owner", "second")
+	h.chat.appendHistory(id, "owner", "third")
+	if got := strings.Join(h.chat.OwnerMessages(2), "|"); got != "second|third" {
+		t.Errorf("got %q, want the newest two of the owner's, oldest first", got)
+	}
+	if got := strings.Join(h.chat.OwnerMessages(10), "|"); got != "first|second|third" {
+		t.Errorf("got %q: the agent's words must not be included", got)
+	}
+	h.newThread()
+	if got := h.chat.OwnerMessages(10); got != nil {
+		t.Errorf("a new thread shows the old thread's messages: %v", got)
+	}
+}

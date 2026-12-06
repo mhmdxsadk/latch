@@ -1,0 +1,24 @@
+# The reviewer for agent.review in /etc/latch/telegram.yaml.
+#
+# A Docker Agent team with ONE agent and NO tools. It must never get the Latch
+# toolset or any other tool: it only reads the change it is shown and answers
+# SAFE or ASK. Use the same model block as your agent's own config (here the
+# one from keeper.yaml) so it signs in the same way; a small, fast model is
+# enough. The rules it follows are built into latch-telegram and sent with
+# every review, so the instruction here stays short.
+#
+# Save it where the agent's account can read it, for example
+# /home/keeper/reviewer.yaml (owner keeper, mode 0600).
+models:
+  reviewer:
+    provider: chatgpt
+    model: gpt-5.6-terra
+    thinking_budget: low
+
+agents:
+  reviewer:
+    model: reviewer
+    description: Reviews changes before they run.
+    instruction: |
+      You review one change at a time. Follow the instructions in each message
+      exactly and answer with the single line it asks for.

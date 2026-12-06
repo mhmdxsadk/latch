@@ -130,6 +130,20 @@ func TestDecisionsRecordVia(t *testing.T) {
 	}
 }
 
+func TestApproveViaAutoIsRecorded(t *testing.T) {
+	store := approval.New(approval.Options{})
+	t.Cleanup(store.Wait)
+	var runs atomic.Int32
+	ctx := context.Background()
+	a, _ := store.Submit(ctx, approval.Requester{}, action{name: "web", runs: &runs})
+	c := serve(t, store, &audit.Peer{UID: 0})
+	c.Via = approval.ViaTelegram // the client's own channel is not what ApproveVia records
+	got, err := c.ApproveVia(ctx, a.ID, approval.ViaAuto)
+	if err != nil || got.DecidedVia != approval.ViaAuto {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
 func TestDecisionsNeedAVerifiedPeer(t *testing.T) {
 	store := approval.New(approval.Options{})
 	var runs atomic.Int32

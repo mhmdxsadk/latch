@@ -59,3 +59,11 @@ agent:
   # message. Turn this on only if the agent's model reads images; otherwise
   # Docker Agent quietly ignores them.
   # images: true
+  # Automatic review: a reviewer model reads your recent messages and each
+  # change the agent asks for. Changes it judges safe run without a tap;
+  # everything else, and anything it cannot judge, still asks you. Some
+  # changes always ask (web requests, deletes, system files); see the README.
+  # Without this section every change asks you.
+  # review:
+  #   config: /home/keeper/reviewer.yaml   # see config/reviewer.example.yaml
+  #   timeout: 90s

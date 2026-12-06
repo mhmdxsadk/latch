@@ -199,6 +199,31 @@ func (c *Chat) loadHistory(id string) []entry {
 	return h
 }
 
+// OwnerMessages returns up to n of the owner's latest messages in the active
+// thread, oldest first. The automatic review reads them to see what the
+// owner asked for. It returns nothing without an active thread.
+func (c *Chat) OwnerMessages(n int) []string {
+	c.mu.Lock()
+	id := c.index.Active
+	c.mu.Unlock()
+	if id == "" || n <= 0 {
+		return nil
+	}
+	c.hmu.Lock()
+	h := c.loadHistory(id)
+	c.hmu.Unlock()
+	var out []string
+	for _, e := range h {
+		if e.From == "owner" {
+			out = append(out, e.Text)
+		}
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
+}
+
 // appendHistory adds a line to thread id's transcript, unless the
 // thread was deleted meanwhile.
 func (c *Chat) appendHistory(id, from, text string) {

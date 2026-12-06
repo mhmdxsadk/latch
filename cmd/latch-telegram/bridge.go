@@ -290,7 +290,10 @@ func outcome(r approval.Request) string {
 		s = "Automatic message: " + what + " expired without a decision. It did not run."
 	case approval.StatusDone, approval.StatusFailed:
 		how := "The owner approved"
-		if r.DecidedBy == nil {
+		switch {
+		case r.DecidedVia == approval.ViaAuto:
+			how = "The owner's automatic review approved"
+		case r.DecidedBy == nil:
 			how = "Nobody decided in time, so the server ran"
 		}
 		s = fmt.Sprintf("Automatic message: %s %s. It finished: %s.", how, what, r.Status)

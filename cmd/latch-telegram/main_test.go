@@ -143,6 +143,9 @@ func (noAdmin) Get(context.Context, int64) (approval.Request, error) {
 func (noAdmin) Approve(context.Context, int64) (approval.Request, error) {
 	return approval.Request{}, errors.New("no")
 }
+func (noAdmin) ApproveVia(context.Context, int64, string) (approval.Request, error) {
+	return approval.Request{}, errors.New("no")
+}
 func (noAdmin) Deny(context.Context, int64) (approval.Request, error) {
 	return approval.Request{}, errors.New("no")
 }
@@ -389,6 +392,37 @@ func TestApprovalsOnly(t *testing.T) {
 	}
 	if c := b.commands(); len(c) != 1 || c[0].Command != "help" {
 		t.Errorf("commands %+v", c)
+	}
+}
+
+func TestReviewConfig(t *testing.T) {
+	base := "owner_id: 1\nagent:\n  user: keeper\n  config: /home/keeper/keeper.yaml\n"
+	c, err := loadConfig(writeConfig(t, base+"  review:\n    config: /home/keeper/reviewer.yaml\n"))
+	if err != nil || c.Agent.Review == nil || time.Duration(c.Agent.Review.Timeout) != 90*time.Second {
+		t.Fatalf("%v %+v", err, c.Agent)
+	}
+	if c, err := loadConfig(writeConfig(t, base)); err != nil || c.Agent.Review != nil {
+		t.Fatalf("review is on without being asked: %v %+v", err, c.Agent.Review)
+	}
+	for _, tc := range []struct{ body, want string }{
+		{"  review:\n    config: reviewer.yaml\n", "agent.review.config"},
+		{"  review: {}\n", "agent.review.config"},
+		{"  review:\n    config: /home/keeper/keeper.yaml\n", "no tools"},
+		{"  review:\n    config: /home/keeper/r.yaml\n    timeout: 1s\n", "agent.review.timeout"},
+		{"  review:\n    config: /home/keeper/r.yaml\n    model: x\n", "field model not found"},
+	} {
+		if _, err := loadConfig(writeConfig(t, base+tc.body)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: err = %v, want %q", tc.body, err, tc.want)
+		}
+	}
+}
+
+func TestOutcomeOfAnAutomaticApproval(t *testing.T) {
+	uid := uint32(0)
+	r := approval.Request{ID: 4, Action: "docker_restart", Resource: approval.Resource{Type: "container", Name: "web"},
+		Status: approval.StatusDone, DecidedBy: &uid, DecidedVia: approval.ViaAuto}
+	if got := outcome(r); !strings.HasPrefix(got, "Automatic message: The owner's automatic review approved request 4 (docker_restart on container web). It finished: done.") {
+		t.Errorf("%q", got)
 	}
 }
 

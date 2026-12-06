@@ -8,7 +8,7 @@
 //	POST /v1/requests/{id}/approve    approve and start a pending request
 //	POST /v1/requests/{id}/deny       deny a pending request
 //
-// The decide calls take an optional ?via=cli|telegram (default cli) that is
+// The decide calls take an optional ?via=cli|telegram|auto (default cli) that is
 // recorded with the decision and in the audit log.
 //
 // Lists answer {"requests": [Request...]}; the others answer a Request (see
@@ -83,9 +83,9 @@ func Handler(store *approval.Store) http.Handler {
 			switch via {
 			case "":
 				via = approval.ViaCLI
-			case approval.ViaCLI, approval.ViaTelegram:
+			case approval.ViaCLI, approval.ViaTelegram, approval.ViaAuto:
 			default:
-				reply(w, http.StatusBadRequest, Error{"via must be cli or telegram"})
+				reply(w, http.StatusBadRequest, Error{"via must be cli, telegram or auto"})
 				return
 			}
 			req, err := do(r.Context(), id, approval.Decider{UID: peer.UID, Via: via})
@@ -194,10 +194,20 @@ func (c *Client) Deny(ctx context.Context, id int64) (approval.Request, error) {
 	return c.decide(ctx, id, "deny")
 }
 
+// ApproveVia approves a pending request and records via as where the decision
+// came from, instead of the client's own Via.
+func (c *Client) ApproveVia(ctx context.Context, id int64, via string) (approval.Request, error) {
+	return c.decideVia(ctx, id, "approve", via)
+}
+
 func (c *Client) decide(ctx context.Context, id int64, verb string) (approval.Request, error) {
+	return c.decideVia(ctx, id, verb, c.Via)
+}
+
+func (c *Client) decideVia(ctx context.Context, id int64, verb, via string) (approval.Request, error) {
 	path := "/v1/requests/" + strconv.FormatInt(id, 10) + "/" + verb
-	if c.Via != "" {
-		path += "?via=" + url.QueryEscape(c.Via)
+	if via != "" {
+		path += "?via=" + url.QueryEscape(via)
 	}
 	var r approval.Request
 	err := c.do(ctx, http.MethodPost, path, &r)

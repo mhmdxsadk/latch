@@ -118,6 +118,12 @@ func doctor(ctx context.Context, cfg *Config, in checks, out io.Writer) bool {
 		}
 		_, err = in.stat(a.Config)
 		check("agent config "+a.Config, err, "set agent.config to the agent team file, for example /home/"+a.User+"/keeper.yaml")
+		if r := a.Review; r != nil {
+			_, err = in.stat(r.Config)
+			check("review config "+r.Config, err, "create the reviewer team file (see config/reviewer.example.yaml), or remove agent.review")
+		} else {
+			fmt.Fprintln(out, "OK    automatic review is off (no agent.review): every change asks you")
+		}
 	}
 
 	fmt.Fprintln(out)

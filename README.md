@@ -244,6 +244,48 @@ text redaction does not apply to them.
 Telegram bot chats are not end-to-end encrypted. Logs, files and images you
 send pass through Telegram's servers.
 
+### Automatic review
+
+Asking you about every change is slow, and a tap you approve without reading
+protects nothing. With `agent.review` set, a reviewer model checks each change
+the agent asks for, and the ones it judges safe run without a tap. The
+others show the usual message with Approve and Deny, plus a line saying why
+you are asked ("Asking you: it changes the firewall."). Without `agent.review`,
+every change asks you, as before.
+
+The reviewer is a second Docker Agent run with no tools
+([example](config/reviewer.example.yaml)), under the agent's account and with
+the agent's own arguments, so it signs in the same way. For each change it sees
+your last six messages in the thread and the exact change, and answers
+`SAFE` or `ASK`. It says `SAFE` only when your messages ask for the change,
+the change does no more than that, and it is easy to undo. It never sees the
+agent's own reasoning.
+
+What decides, in order:
+
+1. **Always asks you, without a reviewer:** web requests (`http_request`),
+   `file_delete`, `docker_remove`, files and folders in system locations
+   (`/etc`, `/usr`, `/boot`, `/root`, Latch's own state, cron) or named
+   `.ssh`, `sudoers` or like a key file, and the `ssh` and Latch services. A model reading text the agent wrote is the weak
+   spot, so these never depend on its answer.
+2. **The reviewer:** `SAFE` runs the change. `ASK` asks you.
+3. **Everything else asks you:** a reviewer that fails, times out, answers
+   with anything but one clear line, or a change too large for the reviewer to
+   read in full. The review can never approve more than the answer `SAFE`.
+
+A change the review approved shows "approved automatically" in its message,
+the agent is told how it ended like after your own tap, and the request
+records `decided_via: auto`. The reviewer's reason goes to the
+`latch-telegram` log (`journalctl -u latch-telegram`). Blocked paths,
+excluded containers, backups and the audit log work as before; the review only
+replaces your tap.
+
+The review is a model, not a guarantee: text inside a change, such as a file
+diff, can try to talk it into `SAFE`. That is why the floor above exists.
+Every review sends your last messages and the change
+(including file diffs) to the same model provider as the agent, and costs one
+extra model call per change.
+
 ### Sign in to the model
 
 With `agent.login: chatgpt`, `/login` signs the agent in to a ChatGPT account.

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/mhmdxsadk/latch/internal/review"
 )
 
 const (
@@ -63,6 +65,20 @@ type AgentConfig struct {
 	// Images turns on photos: the agent's model must read images, or Docker
 	// Agent drops them without a word.
 	Images bool `yaml:"images"`
+	// Review turns on the automatic review: a reviewer model, run like the
+	// agent, approves the changes it judges safe so they need no tap.
+	// Without it every change asks the owner.
+	Review *ReviewConfig `yaml:"review"`
+}
+
+// ReviewConfig says how to run the reviewer.
+type ReviewConfig struct {
+	// Config is a Docker Agent team with one agent and no tools. It runs
+	// as the agent's account with the agent's own arguments, so it signs in
+	// the same way.
+	Config string `yaml:"config"`
+	// Timeout bounds one review; a review that takes longer asks the owner.
+	Timeout Duration `yaml:"timeout"`
 }
 
 // Duration is a time.Duration written like "10m".
@@ -138,6 +154,9 @@ func (c *Config) defaults() {
 		if a.Timeout == 0 {
 			a.Timeout = Duration(10 * time.Minute)
 		}
+		if a.Review != nil && a.Review.Timeout == 0 {
+			a.Review.Timeout = Duration(review.DefaultTimeout)
+		}
 	}
 }
 
@@ -185,6 +204,15 @@ func (c *Config) validate() error {
 		}
 		if d := time.Duration(a.Timeout); d < 10*time.Second || d > maxTimeout {
 			add("agent.timeout: %s must be between 10s and 1h", d)
+		}
+		if r := a.Review; r != nil {
+			absPath("agent.review.config", r.Config)
+			if r.Config == a.Config {
+				add("agent.review.config: must not be the agent's own config; the reviewer must have no tools")
+			}
+			if d := time.Duration(r.Timeout); d < 5*time.Second || d > 10*time.Minute {
+				add("agent.review.timeout: %s must be between 5s and 10m", d)
+			}
 		}
 	}
 	if len(errs) > 0 {

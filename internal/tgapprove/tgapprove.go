@@ -31,6 +31,7 @@ import (
 
 	"github.com/mhmdxsadk/latch/internal/admin"
 	"github.com/mhmdxsadk/latch/internal/approval"
+	"github.com/mhmdxsadk/latch/internal/review"
 	"github.com/mhmdxsadk/latch/internal/textsafe"
 	"github.com/mhmdxsadk/latch/internal/tgapi"
 )
@@ -41,7 +42,15 @@ type Admin interface {
 	Recent(ctx context.Context) ([]approval.Request, error)
 	Get(ctx context.Context, id int64) (approval.Request, error)
 	Approve(ctx context.Context, id int64) (approval.Request, error)
+	ApproveVia(ctx context.Context, id int64, via string) (approval.Request, error)
 	Deny(ctx context.Context, id int64) (approval.Request, error)
+}
+
+// Judge reviews a new request before the owner is asked. A safe verdict lets
+// the request run without a tap; anything else asks the owner, with the
+// verdict's reason on the message.
+type Judge interface {
+	Review(ctx context.Context, r approval.Request) review.Verdict
 }
 
 // Bot is the part of the Telegram client the approver uses.
@@ -93,8 +102,11 @@ type Options struct {
 	// from being shown yet: the agent is still answering, and the request
 	// is shown once, after it.
 	Hold func() bool
-	// OnFinished is called once when a request the owner was asked about
-	// ends, however it was decided. The chat bridge uses it to tell the
+	// Judge, when set, reviews each new request from the agent's account
+	// (AgentUID must be set too) before the owner is asked.
+	Judge Judge
+	// OnFinished is called once when a request the owner was asked about,
+	// or that was approved automatically, ends, however it was decided. The chat bridge uses it to tell the
 	// agent the outcome. message is the request's chat message. It must
 	// not block.
 	OnFinished func(r approval.Request, message int64)
@@ -106,6 +118,19 @@ type Approver struct {
 
 	mu    sync.Mutex
 	state state
+	// base is the context reviews run in: Run's, so they stop with the
+	// bridge. Background until Run starts.
+	base context.Context
+	wg   sync.WaitGroup
+	// judging holds the requests being or just reviewed. Memory only: after
+	// a restart a request still waiting is reviewed again.
+	judging map[int64]*judged
+}
+
+// judged is the review of one request.
+type judged struct {
+	done   bool
+	reason string // why the owner is asked; "" when no reason is known
 }
 
 type state struct {
@@ -117,6 +142,12 @@ type shown struct {
 	Message int64  `json:"message,omitempty"` // 0: never shown
 	Text    string `json:"text,omitempty"`    // hash of the shown text
 	Final   bool   `json:"final"`
+	// Reason is why the owner is asked (the review's reason), shown on the
+	// request. Empty when none.
+	Reason string `json:"reason,omitempty"`
+	// Auto marks a request the review approved: the chat shows its outcome
+	// and the agent is told how it ended, though the owner never decided it.
+	Auto bool `json:"auto,omitempty"`
 	// Tail is the agent's answer to the outcome, shown under it. It is agent
 	// text: formatting is computed here, never links.
 	Tail *tgapi.Text `json:"tail,omitempty"`
@@ -136,7 +167,7 @@ func New(o Options) (*Approver, error) {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	a := &Approver{o: o, state: state{Requests: map[int64]*shown{}}}
+	a := &Approver{o: o, state: state{Requests: map[int64]*shown{}}, base: context.Background(), judging: map[int64]*judged{}}
 	b, err := os.ReadFile(o.StatePath)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -155,6 +186,10 @@ func New(o Options) (*Approver, error) {
 
 // Run polls Latch until ctx ends.
 func (a *Approver) Run(ctx context.Context) {
+	a.mu.Lock()
+	a.base = ctx
+	a.mu.Unlock()
+	defer a.wg.Wait()
 	t := time.NewTicker(a.o.Interval)
 	defer t.Stop()
 	for {
@@ -193,6 +228,12 @@ func (a *Approver) Poll(ctx context.Context) error {
 	for _, id := range ids {
 		a.updateLocked(ctx, byID[id])
 	}
+	// Reviews of requests that are no longer waiting are forgotten.
+	for id := range a.judging {
+		if r, ok := byID[id]; !ok || r.Status != approval.StatusPending {
+			delete(a.judging, id)
+		}
+	}
 	// Shown requests that dropped out of the lists: ask for each one.
 	for id, s := range a.state.Requests {
 		if _, ok := byID[id]; ok || s.Final || s.Message == 0 {
@@ -218,16 +259,29 @@ func (a *Approver) updateLocked(ctx context.Context, r approval.Request) {
 	if !known {
 		switch {
 		case r.Status == approval.StatusPending:
+			reason := ""
+			if a.reviewable(r) {
+				j := a.judging[r.ID]
+				if j == nil {
+					a.startReview(r)
+					return
+				}
+				if !j.done {
+					return // the review is still running
+				}
+				reason = j.reason
+			}
 			if a.o.Hold != nil && a.o.Hold() && a.o.Now().Sub(r.CreatedAt) < holdFor {
 				return // shown once the agent's turn has ended
 			}
-			text, kb := a.render(r, nil)
+			text, kb := a.render(r, &shown{Reason: reason})
 			m, err := a.o.Bot.Send(ctx, a.o.Chat, text, kb)
 			if err != nil {
 				a.o.Logger.Warn("announcing a request failed", "id", r.ID, "err", err)
 				return // tried again next round
 			}
-			a.state.Requests[r.ID] = &shown{Message: m.MessageID, Text: hashText(text)}
+			a.state.Requests[r.ID] = &shown{Message: m.MessageID, Text: hashText(text), Reason: reason}
+			delete(a.judging, r.ID)
 		case !r.NeedsApproval && !final:
 			// An automatic restart still running: wait for its outcome.
 		case !r.NeedsApproval && a.o.AgentName == "" && a.o.Now().Sub(r.FinishedAt) < noticeWindow:
@@ -245,6 +299,9 @@ func (a *Approver) updateLocked(ctx context.Context, r approval.Request) {
 	if s.Final || s.Message == 0 {
 		if !s.Final && final {
 			s.Final = true
+			if s.Auto && a.o.OnFinished != nil {
+				a.o.OnFinished(r, 0) // approved automatically, never shown: the agent still hears
+			}
 		}
 		return
 	}
@@ -374,7 +431,11 @@ func (a *Approver) render(r approval.Request, s *shown) (tgapi.Text, tgapi.Keybo
 		}
 		return out, nil
 	}
-	head, body := a.pendingText(r)
+	reason := ""
+	if s != nil {
+		reason = s.Reason
+	}
+	head, body := a.pendingText(r, reason)
 	fp := fingerprint(r)
 	deny := tgapi.Button{Text: "Deny", Data: data(false, r.ID, fp), Style: tgapi.StyleDanger}
 	if full := join(head, body); full.Len() <= tgapi.MaxText {
@@ -386,7 +447,11 @@ func (a *Approver) render(r approval.Request, s *shown) (tgapi.Text, tgapi.Keybo
 }
 
 func (a *Approver) tooLong(r approval.Request) bool {
-	head, body := a.pendingText(r)
+	reason := ""
+	if s := a.state.Requests[r.ID]; s != nil {
+		reason = s.Reason
+	}
+	head, body := a.pendingText(r, reason)
 	return join(head, body).Len() > tgapi.MaxText
 }
 
@@ -419,8 +484,19 @@ func (a *Approver) Filed(ctx context.Context, since time.Time) bool {
 		if err := a.Poll(ctx); err != nil {
 			a.o.Logger.Warn("checking requests failed", "err", err)
 		}
+		return true
 	}
-	return found
+	// A request the review approved while the turn was still running is no
+	// longer waiting, but it is just as much the turn's reply: the agent is
+	// told how it ended and answers then.
+	recent, err := a.o.Admin.Recent(ctx)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(recent, func(r approval.Request) bool {
+		return r.DecidedVia == approval.ViaAuto && !r.CreatedAt.Before(since) &&
+			(a.o.AgentUID == nil || *a.o.AgentUID == r.RequestedBy.UID)
+	})
 }
 
 // Follow adds the agent's answer to a decision under the outcome in the
@@ -502,7 +578,7 @@ func (a *Approver) shortened(r approval.Request, head tgapi.Text, body []tgapi.T
 
 // pendingText is the head (what is to be done, and until when) and the
 // detail blocks of a waiting request.
-func (a *Approver) pendingText(r approval.Request) (tgapi.Text, []tgapi.Text) {
+func (a *Approver) pendingText(r approval.Request, reason string) (tgapi.Text, []tgapi.Text) {
 	var b tgapi.Builder
 	if r.RunsOnTimeout {
 		b.Plain("A change did not come up. Undo it?")
@@ -512,6 +588,9 @@ func (a *Approver) pendingText(r approval.Request) (tgapi.Text, []tgapi.Text) {
 	} else {
 		// The owner knows who asks, so the request leads with the action.
 		b.Plain(upperFirst(a.phrase(r, false)) + "?")
+	}
+	if reason = strings.TrimRight(clean(reason), ". "); reason != "" {
+		b.Plain("\n").Italic("Asking you: " + reason + ".")
 	}
 	return b.Done(), a.details(r)
 }
@@ -690,6 +769,9 @@ func (a *Approver) outcome(r approval.Request) tgapi.Text {
 		b.Plain("Expired: " + what).Plain(" (nobody decided)")
 	default:
 		b.Plain("Approved, working on it: " + what)
+	}
+	if r.DecidedVia == approval.ViaAuto {
+		b.Plain(" (approved automatically)")
 	}
 	if r.Status == approval.StatusDone && a.o.OnFinished != nil {
 		// The agent is told and checks the result itself; Latch's own line

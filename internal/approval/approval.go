@@ -128,7 +128,8 @@ type Request struct {
 	ExpiresAt     time.Time `json:"expires_at,omitzero"`
 	DecidedAt     time.Time `json:"decided_at,omitzero"`
 	DecidedBy     *uint32   `json:"decided_by,omitempty"`
-	// DecidedVia is where the owner decided: ViaCLI or ViaTelegram.
+	// DecidedVia is where the decision came from: ViaCLI or ViaTelegram for
+	// the owner, ViaAuto for the bridge's automatic review.
 	DecidedVia string    `json:"decided_via,omitempty"`
 	StartedAt  time.Time `json:"started_at,omitzero"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
@@ -149,6 +150,9 @@ var ChangeTools = []string{
 const (
 	ViaCLI      = "cli"
 	ViaTelegram = "telegram"
+	// ViaAuto marks an approval the chat bridge gave after its own review
+	// judged the change safe. The owner did not decide it.
+	ViaAuto = "auto"
 )
 
 // Decider is who decided a request: the kernel-verified uid of the admin

@@ -28,6 +28,7 @@ import (
 	"github.com/mhmdxsadk/latch/internal/admin"
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/chatgptauth"
+	"github.com/mhmdxsadk/latch/internal/review"
 	"github.com/mhmdxsadk/latch/internal/textsafe"
 	"github.com/mhmdxsadk/latch/internal/tgapi"
 	"github.com/mhmdxsadk/latch/internal/tgapprove"
@@ -200,6 +201,7 @@ func newBridge(cfg *Config, bot *tgapi.Client, log *slog.Logger) (*bridge, error
 		b.loc = loc
 	}
 	var agentUID *uint32
+	var reviewer *review.Judge
 	if a := cfg.Agent; a != nil {
 		acct, err := tgchat.LookupAccount(a.User)
 		if err != nil {
@@ -286,6 +288,9 @@ func newBridge(cfg *Config, bot *tgapi.Client, log *slog.Logger) (*bridge, error
 		if err != nil {
 			return nil, err
 		}
+		if a.Review != nil {
+			reviewer = newReviewer(a, acct, threadDir, b.chat.OwnerMessages, log)
+		}
 	}
 	if a := cfg.Agent; a != nil && a.Login == loginChatGPT {
 		acct, err := tgchat.LookupAccount(a.User)
@@ -319,6 +324,9 @@ func newBridge(cfg *Config, bot *tgapi.Client, log *slog.Logger) (*bridge, error
 	}
 	if b.chat != nil {
 		opts.Hold = b.chat.Busy
+	}
+	if reviewer != nil {
+		opts.Judge = reviewer
 	}
 	if a := cfg.Agent; a != nil {
 		opts.AgentName = a.Name
