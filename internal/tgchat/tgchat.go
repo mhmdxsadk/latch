@@ -4,9 +4,9 @@
 // A thread lives in Docker Agent's session database, one file per
 // thread; this package keeps an index (id, title, times, the messages
 // on screen) and a transcript per thread, so the owner can switch
-// between them without ever seeing an id: /new clears the screen and starts
-// over, /threads goes back to an earlier thread and shows its messages
-// again. At most MaxThreads threads are kept, and a thread
+// between them without ever seeing an id: /settle clears the screen and
+// the next message starts over, /threads goes back to an earlier thread and
+// shows its messages again. At most MaxThreads threads are kept, and a thread
 // quiet for IdleAfter is left behind by the next message. Turns run one at a
 // time, in order. Agent answers are untrusted text: they are cleaned of
 // control characters and their Markdown becomes formatting this package
@@ -63,10 +63,8 @@ const (
 
 // Commands is the bot's command menu.
 var Commands = []tgapi.Command{
-	{Command: "new", Description: "Clears the chat and starts a new thread"},
 	{Command: "threads", Description: "Shows earlier threads to go back to"},
-	{Command: "settle", Description: "Closes this thread and clears the chat"},
-	{Command: "clear", Description: "Clears the chat and keeps this thread"},
+	{Command: "settle", Description: "Closes this thread, clears the chat and starts fresh"},
 	{Command: "stop", Description: "Stops the running answer and drops waiting messages"},
 	{Command: "help", Description: "Shows this message"},
 }
@@ -99,7 +97,7 @@ type Options struct {
 	// path (nil: photos are refused). The chat removes it with Remove.
 	SaveImage func(ctx context.Context, data []byte, ext string) (string, error)
 	// Finished returns the chat messages of requests already decided, for
-	// /new to delete too; requests still waiting are never in it.
+	// a settle to delete too; requests still waiting are never in it.
 	Finished func() []int64
 	// Filed reports whether the turn that started at since filed a request
 	// for the owner: the request is the whole reply then and the agent's
@@ -153,15 +151,19 @@ type held struct {
 
 type index struct {
 	// Active is the current thread ("" until the first message after
-	// /new).
+	// /settle).
 	Active  string   `json:"active,omitempty"`
 	Threads []thread `json:"sessions,omitempty"` // key kept: renaming it would orphan saved indexes
 	// Loose are screen messages sent while no thread was active.
 	Loose []int64 `json:"loose,omitempty"`
-	// Status is the one note /new, /settle, /clear and reopening a thread
-	// keep editing (0: none yet). It is never in a message list, so clearing
+	// Status is the one note /settle, the automatic clearing and reopening a
+	// thread keep editing (0: none yet). It is never in a message list, so clearing
 	// the screen does not delete it.
 	Status int64 `json:"status,omitempty"`
+	// ScreenSince is when the oldest message on the screen was sent (zero:
+	// nothing is on it). Telegram deletes nothing older than 48 hours, so the
+	// screen clears itself ClearAfter later.
+	ScreenSince time.Time `json:"screen_since,omitzero"`
 }
 
 // New loads the chat state (a missing file is an empty state).
@@ -198,15 +200,25 @@ func New(o Options) (*Chat, error) {
 			return nil, fmt.Errorf("%s: %w", o.IndexPath, err)
 		}
 	}
+	// A state saved before ScreenSince existed: count from now. What is
+	// older than 48 hours cannot be deleted anyway.
+	if cur := c.currentLocked(); c.index.ScreenSince.IsZero() && (len(c.index.Loose) > 0 || cur != nil && len(cur.Messages) > 0) {
+		c.index.ScreenSince = o.Now().UTC()
+	}
 	return c, nil
 }
 
-// Run runs queued turns until ctx ends.
+// Run runs queued turns until ctx ends, and clears the screen in time (expire).
 func (c *Chat) Run(ctx context.Context) {
+	c.expire(ctx)
+	tick := time.NewTicker(checkEvery)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-tick.C:
+			c.expire(ctx)
 		case j := <-c.queue:
 			c.turn(ctx, j)
 			if len(c.queue) == 0 {
@@ -217,7 +229,7 @@ func (c *Chat) Run(ctx context.Context) {
 }
 
 // HandleText handles a message from the owner: a command, or a message for
-// the agent. messageID is the owner's message, only noted for /new to clear;
+// the agent. messageID is the owner's message, only noted for a settle to clear;
 // the answer is a plain message, not a reply to it.
 func (c *Chat) HandleText(ctx context.Context, text string, messageID int64) {
 	c.rollOver()
@@ -257,7 +269,7 @@ func (c *Chat) Notify(text, note string, replyTo int64) {
 
 // HandleImages handles photos from the owner: one message for the agent with
 // them attached. caption is the text sent with them ("" for none);
-// messageIDs are the owner's messages, noted for /new to clear.
+// messageIDs are the owner's messages, noted for a settle to clear.
 func (c *Chat) HandleImages(ctx context.Context, caption string, images [][]byte, messageIDs []int64) {
 	c.rollOver()
 	c.track(messageIDs...)
@@ -324,20 +336,16 @@ func (c *Chat) discard(paths []string) {
 }
 
 func (c *Chat) handleCommand(ctx context.Context, cmd string, messageID int64) {
-	if cmd != "new" && cmd != "settle" && cmd != "clear" {
-		c.track(messageID) // /new, /settle and /clear delete their own message with the rest
+	if cmd != "settle" {
+		c.track(messageID) // /settle deletes its own message with the rest
 	}
 	switch cmd {
 	case "start":
 		c.plain(ctx, startText)
 	case "help":
 		c.plain(ctx, c.welcome())
-	case "new":
-		c.leave(ctx, messageID, false)
 	case "settle":
-		c.leave(ctx, messageID, true)
-	case "clear":
-		c.clear(ctx, messageID)
+		c.settle(ctx, messageID)
 	case "threads":
 		c.threadList(ctx)
 	case "stop":

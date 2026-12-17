@@ -118,12 +118,12 @@ func (h *convHarness) waitAllNoted() {
 	})
 }
 
-// newThread sends /new once everything on screen has been noted.
+// newThread settles the thread once everything on screen has been noted. The
+// command runs to the end before say returns.
 func (h *convHarness) newThread() {
 	h.t.Helper()
 	h.waitAllNoted()
-	h.say("/new")
-	tgtest.WaitFor(h.t, "the /new note", func() bool { return slices.Contains(h.visibleTexts(), "New thread.") })
+	h.say("/settle")
 	h.waitAllNoted()
 }
 
@@ -155,72 +155,6 @@ func (h *convHarness) press(list tgtest.Sent, row int) {
 	cb := tgapi.CallbackQuery{ID: "cb1", Data: list.Keyboard[row][0].Data, Message: &tgapi.Message{MessageID: list.ID}}
 	if !h.chat.HandlePress(context.Background(), cb) {
 		h.t.Fatal("not handled")
-	}
-}
-
-func TestNewClearsTheScreenAndKeepsTheThread(t *testing.T) {
-	h := newConvHarness(t)
-	id1 := h.ask("is caddy up?")
-	id2 := h.ask("and jellyfin?")
-	first := h.threads()[0]
-	if first.Title != "is caddy up?" || len(first.ID) != 36 || first.Started.IsZero() {
-		t.Fatalf("first thread %+v", first)
-	}
-	if c := h.run.Calls(); c[0].db != filepath.Join(threadDir, first.ID+".db") || c[1].db != c[0].db {
-		t.Fatalf("turns used databases %q, %q", c[0].db, c[1].db)
-	}
-
-	cmd := h.say("/new")
-	h.waitText("New thread.")
-	for _, id := range []int64{id1, id2, cmd} {
-		if !h.tg.Deleted(id) {
-			t.Errorf("the owner's message %d is still on screen", id)
-		}
-	}
-	if got := h.visibleTexts(); len(got) != 1 || got[0] != "New thread." {
-		t.Fatalf("screen after /new: %q", got)
-	}
-	if got := h.files.removed; len(got) != 0 {
-		t.Errorf("/new deleted %v", got)
-	}
-
-	// The next message starts a fresh thread with its own database.
-	h.ask("disk space?")
-	second := h.run.Calls()[2]
-	if second.thread == first.ID || second.db != filepath.Join(threadDir, second.thread+".db") {
-		t.Errorf("turn after /new ran in %+v", second)
-	}
-	if got := h.threads(); len(got) != 2 || got[1].Title != "disk space?" {
-		t.Errorf("threads %+v", got)
-	}
-}
-
-func TestClearClearsTheScreenAndStaysInTheThread(t *testing.T) {
-	h := newConvHarness(t)
-	id1 := h.ask("is caddy up?")
-	first := h.threads()[0]
-	h.waitAllNoted()
-	cmd := h.say("/clear")
-	note := h.waitText("Cleared.")
-	for _, id := range []int64{id1, cmd} {
-		if !h.tg.Deleted(id) {
-			t.Errorf("message %d is still on screen", id)
-		}
-	}
-	if got := h.visibleTexts(); len(got) != 1 || got[0] != note.Text {
-		t.Fatalf("screen after /clear: %q", got)
-	}
-	if len(note.Entities) != 1 || note.Entities[0].Type != "italic" {
-		t.Errorf("the note is not italic: %+v", note.Entities)
-	}
-	if h.chat.index.Active != first.ID || len(h.files.removed) != 0 {
-		t.Errorf("active %q, deleted %v", h.chat.index.Active, h.files.removed)
-	}
-	// The next message goes on in the same thread and database.
-	h.ask("and jellyfin?")
-	calls := h.run.Calls()
-	if got := h.threads(); len(got) != 1 || calls[1].thread != first.ID || calls[1].db != calls[0].db {
-		t.Errorf("threads %+v, turns %+v", got, calls)
 	}
 }
 
@@ -285,7 +219,7 @@ func TestThreadsListWithNoThreads(t *testing.T) {
 	h := newConvHarness(t)
 	h.say("/threads")
 	h.waitText("No threads yet.")
-	h.say("/new")
+	h.say("/settle")
 	h.waitText("New thread.")
 	if n := len(h.threads()); n != 0 || len(h.files.removed) != 0 {
 		t.Errorf("%d threads, deleted %v", n, h.files.removed)
@@ -416,14 +350,14 @@ func TestAnswerToAnOldThreadIsKeptNotShown(t *testing.T) {
 	tgtest.WaitFor(t, "the run to start", func() bool { return len(h.run.Calls()) == 1 })
 	old := h.threads()[0].ID
 
-	h.say("/new")
-	h.waitText("New thread.")
+	h.say("/settle")
+	h.waitText("Settled: slow question")
 	close(h.run.gate) // the old turn finishes after the owner moved on
 	tgtest.WaitFor(t, "the answer to be kept", func() bool {
 		return len(h.chat.loadHistory(old)) == 2
 	})
 	tgtest.WaitFor(t, "the turn to end", func() bool { return !h.chat.busy() })
-	if got := h.visibleTexts(); len(got) != 1 || got[0] != "New thread." {
+	if got := h.visibleTexts(); len(got) != 1 || !strings.HasPrefix(got[0], "Settled: slow question") {
 		t.Errorf("a late answer reached the new screen: %q", got)
 	}
 	if h := h.chat.loadHistory(old); h[1].From != "agent" || h[1].Text != "answer to slow question" {
@@ -437,8 +371,8 @@ func TestMessagesWaitingForAnOldThreadAreDropped(t *testing.T) {
 	h.say("first")
 	tgtest.WaitFor(t, "the run to start", func() bool { return len(h.run.Calls()) == 1 })
 	h.say("second") // waits behind the first
-	h.say("/new")
-	h.waitText("New thread.")
+	h.say("/settle")
+	h.waitText("Settled: first")
 	close(h.run.gate)
 	tgtest.WaitFor(t, "the turn to end", func() bool { return !h.chat.busy() })
 	if n := len(h.run.Calls()); n != 1 {
@@ -451,8 +385,8 @@ func TestClearingGoesOnWhenTelegramRefusesOldMessages(t *testing.T) {
 	old := h.ask("old question")
 	recent := h.ask("recent question")
 	h.tg.MarkTooOld(old) // more than 48 hours ago
-	h.say("/new")
-	note := h.waitText("New thread.")
+	h.say("/settle")
+	note := h.waitText("Settled: old question")
 	if !h.tg.Deleted(recent) {
 		t.Error("the recent message was not deleted")
 	}
@@ -471,7 +405,7 @@ func TestFinishedRequestsAreClearedWaitingOnesStay(t *testing.T) {
 		// offered, because the approver never returns it.
 		o.Finished = func() []int64 { asked++; return []int64{900} }
 	})
-	h.chat.HandleText(context.Background(), "/new", h.tg.MessageID(owner, "/new"))
+	h.chat.HandleText(context.Background(), "/settle", h.tg.MessageID(owner, "/settle"))
 	h.waitText("New thread.")
 	if asked != 1 || !h.tg.Deleted(900) || h.tg.Deleted(901) {
 		t.Errorf("asked %d, 900 deleted %v, 901 deleted %v", asked, h.tg.Deleted(900), h.tg.Deleted(901))
@@ -686,10 +620,10 @@ func TestSettleClearsTheScreenAndKeepsTheThread(t *testing.T) {
 	}
 }
 
-func TestSettleWithNothingOpen(t *testing.T) {
+func TestSettleWithNothingOpenJustClears(t *testing.T) {
 	h := newConvHarness(t)
 	h.say("/settle")
-	h.waitText("No open thread to settle.")
+	h.waitText("New thread.")
 	if len(h.threads()) != 0 || len(h.files.removed) != 0 {
 		t.Errorf("threads %+v, deleted %v", h.threads(), h.files.removed)
 	}
@@ -739,17 +673,17 @@ func TestOneStatusNoteIsEditedNotRepeated(t *testing.T) {
 
 	h.ask("second")
 	h.waitAllNoted()
-	h.say("/clear")
+	h.say("/settle")
 	h.ask("third")
 	h.waitAllNoted()
-	h.say("/new")
+	h.say("/settle")
 	h.ask("fourth")
 	h.waitAllNoted()
 	h.say("/settle")
 
 	// One message was sent for all four commands and edited after that.
 	if got := h.visibleTexts(); len(got) != 1 || !strings.HasPrefix(got[0], "Settled: fourth") {
-		t.Fatalf("screen after four commands: %q", got)
+		t.Fatalf("screen after four settles: %q", got)
 	}
 	last := h.notes()[0]
 	if last.ID != id || last.Edits < 3 || h.tg.Deleted(id) {
@@ -799,9 +733,9 @@ func TestStatusNoteIsSentAgainWhenTelegramLostIt(t *testing.T) {
 	if err := h.tg.Client().DeleteMessages(context.Background(), owner, []int64{id}); err != nil {
 		t.Fatal(err)
 	}
-	h.say("/clear")
+	h.say("/settle")
 	n := h.notes()
-	if len(n) != 1 || n[0].ID == id || n[0].Text != "Cleared." {
+	if len(n) != 1 || n[0].ID == id || n[0].Text != "New thread." {
 		t.Fatalf("notes %+v (the lost one was %d)", n, id)
 	}
 	if got := h.visibleTexts(); len(got) != 1 {
@@ -811,7 +745,7 @@ func TestStatusNoteIsSentAgainWhenTelegramLostIt(t *testing.T) {
 
 func TestStatusNoteSurvivesARestart(t *testing.T) {
 	h := newConvHarness(t)
-	h.say("/new")
+	h.say("/settle")
 	id := h.chat.statusID()
 	if id == 0 {
 		t.Fatal("no status note remembered")
@@ -845,5 +779,101 @@ func TestOwnerMessagesAreTheOwnersLatestInTheActiveThread(t *testing.T) {
 	h.newThread()
 	if got := h.chat.OwnerMessages(10); got != nil {
 		t.Errorf("a new thread shows the old thread's messages: %v", got)
+	}
+}
+
+func TestTheScreenClearsAndSettlesBeforeTelegramRefuses(t *testing.T) {
+	h := newConvHarness(t)
+	id1 := h.ask("is caddy up?")
+	h.waitAllNoted()
+	if h.chat.index.ScreenSince.IsZero() {
+		t.Fatal("the age of the screen is not kept")
+	}
+
+	// A minute short of the limit nothing happens.
+	h.clock.Advance(ClearAfter - time.Minute)
+	h.chat.expire(context.Background())
+	if h.tg.Deleted(id1) || h.chat.index.Active == "" {
+		t.Fatal("the screen was cleared too early")
+	}
+
+	// Past it, with the owner quiet for hours: cleared and settled.
+	h.clock.Advance(2 * time.Minute)
+	h.chat.expire(context.Background())
+	if !h.tg.Deleted(id1) {
+		t.Error("the owner's message is still on screen")
+	}
+	n := h.notes()
+	if len(n) != 1 || !strings.HasPrefix(n[0].Text, "Settled: is caddy up?") || strings.Contains(n[0].Text, "48 hours") {
+		t.Fatalf("notes %+v", n)
+	}
+	got := h.threads()
+	if len(got) != 1 || got[0].Settled.IsZero() || h.chat.index.Active != "" || !h.chat.index.ScreenSince.IsZero() {
+		t.Errorf("threads %+v, active %q, since %v", got, h.chat.index.Active, h.chat.index.ScreenSince)
+	}
+	// The next message starts a new thread, whose screen has its own clock.
+	h.ask("disk space?")
+	if c := h.run.Calls(); c[1].thread == c[0].thread {
+		t.Error("the message after the automatic settle went on in the old thread")
+	}
+	if h.chat.index.ScreenSince.IsZero() {
+		t.Error("the new screen has no age")
+	}
+}
+
+func TestAThreadInUseIsClearedButNotSettled(t *testing.T) {
+	h := newConvHarness(t)
+	h.ask("start of a long job")
+	first := h.threads()[0].ID
+	h.clock.Advance(ClearAfter - 30*time.Minute)
+	h.ask("still on it") // the owner is active when the screen gets old
+	h.waitAllNoted()
+	h.clock.Advance(31 * time.Minute)
+	h.chat.expire(context.Background())
+
+	n := h.notes()
+	if len(n) != 1 || n[0].Text != "Cleared." {
+		t.Fatalf("notes %+v", n)
+	}
+	if got := h.visibleTexts(); len(got) != 1 {
+		t.Errorf("screen: %q", got)
+	}
+	if h.chat.index.Active != first || !h.threads()[0].Settled.IsZero() {
+		t.Errorf("the thread in use was settled: %+v", h.threads())
+	}
+	// The thread goes on where it was.
+	h.ask("one more")
+	if last := h.run.Calls()[2]; last.thread != first {
+		t.Errorf("a message after the clearing ran in %s", last.thread)
+	}
+}
+
+func TestTheScreenIsNotClearedWhileATurnRuns(t *testing.T) {
+	h := newConvHarness(t)
+	h.run.gate = make(chan struct{})
+	id := h.say("slow question")
+	tgtest.WaitFor(t, "the run to start", func() bool { return len(h.run.Calls()) == 1 })
+	h.clock.Advance(ClearAfter + time.Hour)
+	h.chat.expire(context.Background())
+	if h.tg.Deleted(id) || h.chat.index.Active == "" {
+		t.Fatal("the screen was cleared under a running turn")
+	}
+	close(h.run.gate)
+	tgtest.WaitFor(t, "the turn to end", func() bool { return !h.chat.busy() })
+	h.waitAllNoted()
+	// The next look, with no turn running, catches up.
+	h.chat.expire(context.Background())
+	if !h.tg.Deleted(id) {
+		t.Error("the screen was not cleared once the turn ended")
+	}
+}
+
+func TestTheAgeOfTheScreenSurvivesARestart(t *testing.T) {
+	h := newConvHarness(t)
+	h.ask("first")
+	since := h.chat.index.ScreenSince
+	again := h.newChat(time.Minute)
+	if !again.index.ScreenSince.Equal(since) {
+		t.Errorf("after a restart the screen is from %v, not %v", again.index.ScreenSince, since)
 	}
 }

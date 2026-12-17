@@ -206,9 +206,12 @@ runs as the agent's Linux account. The
 Latch change-tool permissions needed with Docker Agent's restricted mode.
 
 A thread is meant to solve one issue and then be settled. `/settle`
-closes the current one and clears the chat. A thread you have sent
-nothing to for 72 hours counts as settled too, and your next message starts a
-new one. Settled threads stay in `/threads`, listed after the open
+closes the current one and clears the chat, and your next message starts a
+new thread. Telegram only deletes messages from the last 48 hours, so Latch
+clears the chat by itself 46 hours after its oldest message. If you have been
+quiet for two hours by then, it settles the thread too; if not, the thread
+goes on with an empty chat. A thread you have sent nothing to for 72 hours
+counts as settled as well, and your next message starts a new one. Settled threads stay in `/threads`, listed after the open
 ones, and tapping one opens it again. Latch keeps up to 10 threads,
 open and settled, each with its own Docker Agent database in the agent's home
 (`~/.cagent/latch-sessions`) and a transcript in the bridge's state folder.
@@ -219,22 +222,18 @@ Answers stream with a Stop button. When the agent requests a change, the
 approval message replaces its answer. Latch writes that request from the
 action itself. After your decision, the agent can check the result.
 
-- `/new` clears the chat and starts a new thread. The old one stays
-  open in the list. Pending approval requests remain; Telegram may retain
-  messages older than 48 hours.
 - `/threads` lists open and settled threads. Tapping one clears the
   chat, shows its messages again and continues it.
-- `/settle` closes the current thread and clears the chat.
-- `/clear` clears the chat and stays in the current thread. A running turn
-  continues, and the thread's messages stay available through `/threads`.
+- `/settle` closes the current thread, clears the chat and starts fresh.
+  Pending approval requests remain.
 - `/stop` stops the current turn.
 - `/login` signs the model provider in. It exists when `agent.login` is set.
 - `/help` lists commands.
 
-`/new`, `/settle`, `/clear` and reopening a thread share one status note. Latch
-edits it each time instead of sending another, because Telegram cannot delete
-messages older than 48 hours and a new note per thread would pile up. If you
-clear the chat history by hand, the next command sends a fresh note.
+`/settle`, the automatic clearing and reopening a thread share one status note.
+Latch edits it each time instead of sending another, because Telegram cannot
+delete messages older than 48 hours and a new note per thread would pile up. If
+you clear the chat history by hand, the next command sends a fresh note.
 
 Enable `agent.images` for photos and JPEG or PNG files only if the model
 supports images. Albums arrive as one turn. Images go to the model provider

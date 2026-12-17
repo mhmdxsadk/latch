@@ -18,14 +18,17 @@ import (
 )
 
 // A thread is a Docker Agent session plus what this package keeps for
-// it: the messages on the owner's screen (so /new can clear them) and a
+// it: the messages on the owner's screen (so a settle can clear them) and a
 // transcript (so resuming can show them again). The screen always belongs to
 // the active thread. A thread is meant to solve one issue and
-// then be settled: /settle closes it, clearing the screen like /new, and /threads lists it under the
-// settled ones, from where the owner can reopen it. A thread the owner
-// has not written to for IdleAfter counts as settled too, and the next
-// message starts a new one. At most MaxThreads threads are kept, open
-// and settled; the least recently used ones beyond that are deleted,
+// then be settled: /settle closes it and clears the screen, the next message
+// starts a new thread, and /threads lists it under the settled ones, from
+// where the owner can reopen it. A thread the owner has not written to for
+// IdleAfter counts as settled too, and the next message starts a new one.
+// Telegram only deletes messages younger than 48 hours, so the screen also
+// clears itself ClearAfter after its oldest message (expire), settling the
+// thread when the owner has been quiet. At most MaxThreads threads are kept,
+// open and settled; the least recently used ones beyond that are deleted,
 // database and transcript included.
 
 const (
@@ -34,6 +37,17 @@ const (
 	// IdleAfter is how long a thread can go without a message from
 	// the owner before it counts as settled.
 	IdleAfter = 3 * 24 * time.Hour
+	// ClearAfter is how old the oldest message on the screen may get before
+	// the bridge clears the screen by itself. Telegram refuses to delete
+	// messages from 48 hours ago, and the bridge looks every checkEvery, so
+	// this leaves room to catch up after a restart.
+	ClearAfter = 46 * time.Hour
+	// settleQuiet is how long the owner must have been quiet for the
+	// automatic clearing to settle the thread too. A request filed for the
+	// owner lives one hour, so a quieter thread has none waiting.
+	settleQuiet = 2 * time.Hour
+	// checkEvery is how often the bridge looks at the age of the screen.
+	checkEvery = 5 * time.Minute
 	// titleLen is the longest thread title.
 	titleLen = 40
 	// maxScreen bounds the message ids remembered per thread.
@@ -107,7 +121,7 @@ func (c *Chat) dbFor(id string) string {
 }
 
 // track remembers messages on the owner's screen as part of the active
-// thread, so /new can delete them.
+// thread, so a settle can delete them.
 func (c *Chat) track(ids ...int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -120,6 +134,9 @@ func (c *Chat) track(ids ...int64) {
 	for _, id := range ids {
 		if id != 0 {
 			*list = append(*list, id)
+			if c.index.ScreenSince.IsZero() {
+				c.index.ScreenSince = c.o.Now().UTC()
+			}
 		}
 	}
 	if over := len(*list) - maxScreen; over > 0 {
@@ -383,7 +400,7 @@ func (c *Chat) removeDB(ctx context.Context, db string) {
 	}
 }
 
-// --- starting, /new and switching ---
+// --- starting, settling and switching ---
 
 // rollOver leaves the active thread when the owner has been quiet for
 // IdleAfter, so the next message starts a new one. Its messages are too old
@@ -397,6 +414,7 @@ func (c *Chat) rollOver() {
 	}
 	cur.Messages = nil
 	c.index.Active = ""
+	c.index.ScreenSince = time.Time{}
 	if err := c.saveLocked(); err != nil {
 		c.o.Logger.Warn("saving the chat state failed", "err", err)
 	}
@@ -449,6 +467,7 @@ func (c *Chat) currentLocked() *thread {
 func (c *Chat) screenLocked() []int64 {
 	ids := slices.Clone(c.index.Loose)
 	c.index.Loose = nil
+	c.index.ScreenSince = time.Time{}
 	if cur := c.currentLocked(); cur != nil {
 		ids = append(ids, cur.Messages...)
 		cur.Messages = nil
@@ -456,38 +475,14 @@ func (c *Chat) screenLocked() []int64 {
 	return ids
 }
 
-// clear deletes everything on the screen and stays in the active thread: no
-// turn is stopped and the next message goes on in the same thread.
-func (c *Chat) clear(ctx context.Context, cmdMessage int64) {
-	c.mu.Lock()
-	screen := append(c.screenLocked(), cmdMessage)
-	if err := c.saveLocked(); err != nil {
-		c.o.Logger.Warn("saving the chat state failed", "err", err)
-	}
-	c.mu.Unlock()
-
-	text := "Cleared."
-	if c.clearScreen(ctx, screen) > 0 {
-		text += " Telegram only deletes messages from the last 48 hours, so some older ones stay."
-	}
-	c.status(ctx, text)
-}
-
-// leave clears the screen, which is everything the owner and the bot said in
-// the active thread, and leaves the thread: the next message
-// starts a new one. The thread stays and can be opened again with
-// /threads. With settle it is also marked settled, and the note names it.
-func (c *Chat) leave(ctx context.Context, cmdMessage int64, settle bool) {
+// settle closes the active thread and clears the screen, which is everything
+// the owner and the bot said in it. The next message starts a new thread, so
+// there is nothing to open: with no active thread it only clears the screen.
+// The settled thread stays and can be opened again with /threads.
+func (c *Chat) settle(ctx context.Context, cmdMessage int64) {
 	c.mu.Lock()
 	text := "New thread."
-	if settle {
-		cur := c.currentLocked()
-		if cur == nil {
-			c.mu.Unlock()
-			c.track(cmdMessage)
-			c.say(ctx, "No open thread to settle.")
-			return
-		}
+	if cur := c.currentLocked(); cur != nil {
 		cur.Settled = c.o.Now().UTC()
 		text = "Settled: " + cur.label(c.o.Location)
 	}
@@ -500,6 +495,44 @@ func (c *Chat) leave(ctx context.Context, cmdMessage int64, settle bool) {
 
 	c.stopRunning()
 	if c.clearScreen(ctx, screen) > 0 {
+		text += " Telegram only deletes messages from the last 48 hours, so some older ones stay."
+	}
+	c.status(ctx, text)
+}
+
+// expire clears the screen before its oldest message is 48 hours old, the
+// age at which Telegram stops deleting it. The thread is settled too when the
+// owner has been quiet for settleQuiet, because its next message would start
+// the next topic anyway; otherwise the thread goes on with an empty screen.
+// It waits while a turn runs or answers are held, and looks again at the next
+// check.
+func (c *Chat) expire(ctx context.Context) {
+	c.mu.Lock()
+	now := c.o.Now().UTC()
+	if c.index.ScreenSince.IsZero() || now.Sub(c.index.ScreenSince) < ClearAfter ||
+		c.cancel != nil || len(c.queue) > 0 || len(c.held) > 0 {
+		c.mu.Unlock()
+		return
+	}
+	text := "Cleared."
+	cur := c.currentLocked()
+	settle := cur != nil && now.Sub(cur.used()) >= settleQuiet
+	if settle {
+		cur.Settled = now
+		text = "Settled: " + cur.label(c.o.Location)
+	}
+	screen := c.screenLocked()
+	if settle {
+		c.index.Active = ""
+	}
+	if err := c.saveLocked(); err != nil {
+		c.o.Logger.Warn("saving the chat state failed", "err", err)
+	}
+	c.mu.Unlock()
+
+	failed := c.clearScreen(ctx, screen)
+	c.o.Logger.Info("cleared the screen before Telegram's 48 hours", "settled", settle, "kept", failed)
+	if failed > 0 {
 		text += " Telegram only deletes messages from the last 48 hours, so some older ones stay."
 	}
 	c.status(ctx, text)

@@ -136,12 +136,12 @@ func TestMessagesRunInTheActiveThread(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 
-	h.send("/new")
-	h.waitText("New thread.")
+	h.send("/settle")
+	h.waitText("Settled: is caddy healthy?")
 	h.send("how full is /srv?")
 	h.waitText("answer to how full is /srv?")
 	if c := h.run.Calls(); c[2].thread == c[0].thread {
-		t.Fatal("/new kept the old thread")
+		t.Fatal("/settle kept the old thread")
 	}
 
 	// The thread survives a bridge restart.
@@ -266,8 +266,8 @@ func TestNotify(t *testing.T) {
 
 func TestCommandParsing(t *testing.T) {
 	for _, tc := range []struct{ in, cmd string }{
-		{"/new", "new"},
-		{"/new  my  name ", "new"},
+		{"/settle", "settle"},
+		{"/settle  my  name ", "settle"},
 		{"/Stop@latch_bot", "stop"},
 	} {
 		cmd, ok := command(tc.in)
@@ -275,7 +275,7 @@ func TestCommandParsing(t *testing.T) {
 			t.Errorf("%q: %q %v", tc.in, cmd, ok)
 		}
 	}
-	if _, ok := command("hello /new"); ok {
+	if _, ok := command("hello /settle"); ok {
 		t.Error("text taken as command")
 	}
 }
@@ -447,11 +447,9 @@ func TestStartAndHelp(t *testing.T) {
 	h.send("/start")
 	h.waitText(startText)
 	h.send("/help")
-	m := h.waitText("/new - ")
-	want := "/new - Clears the chat and starts a new thread\n\n" +
-		"/threads - Shows earlier threads to go back to\n\n" +
-		"/settle - Closes this thread and clears the chat\n\n" +
-		"/clear - Clears the chat and keeps this thread\n\n" +
+	m := h.waitText("/threads - ")
+	want := "/threads - Shows earlier threads to go back to\n\n" +
+		"/settle - Closes this thread, clears the chat and starts fresh\n\n" +
 		"/stop - Stops the running answer and drops waiting messages\n\n" +
 		"/help - Shows this message"
 	if len(m.Entities) != 0 || m.Text != want {
