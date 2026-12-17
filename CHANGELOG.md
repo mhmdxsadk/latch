@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.34.0](https://github.com/mhmdxsadk/latch/compare/v0.33.1...v0.34.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* the latch-telegram program, its service, its config examples and the release archive entries are gone. Install Keeper instead. An existing latch-telegram install keeps running but is no longer updated; the installer says so. To move over, follow 'Moving from latch-telegram' in Keeper's README.
+
+### Features
+
+* move the Telegram bridge to Keeper ([b753caa](https://github.com/mhmdxsadk/latch/commit/b753caa9b239b5030056a6d5f127c3d37af6afcd))
+
+
+### Bug Fixes
+
+* **installer:** find the config the service really uses ([3383408](https://github.com/mhmdxsadk/latch/commit/33834084ae923f3214af9e3c6214f010f4760a44))
+* **telegram:** color latch-telegram doctor like latch doctor ([46bd92e](https://github.com/mhmdxsadk/latch/commit/46bd92e6d9490ca26371c7f5494bf32193714389))
+
 ## [0.33.1](https://github.com/mhmdxsadk/latch/compare/v0.33.0...v0.33.1) (2026-12-17)
 
 
