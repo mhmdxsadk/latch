@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.1](https://github.com/mhmdxsadk/latch/compare/v0.33.0...v0.33.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **cli:** read the config path from the service unit ([3718c68](https://github.com/mhmdxsadk/latch/commit/3718c68c2f77369e4aec780523f7b7d0d19dac82))
+
 ## [0.33.0](https://github.com/mhmdxsadk/latch/compare/v0.32.1...v0.33.0) (2026-12-17)
 
 
