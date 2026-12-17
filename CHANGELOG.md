@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.0](https://github.com/mhmdxsadk/latch/compare/v0.32.1...v0.33.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **telegram:** /new and /clear are removed.
+
+### Features
+
+* **telegram:** settle replaces new and clear, chat clears itself ([7291815](https://github.com/mhmdxsadk/latch/commit/7291815cdeb28616b97db14c4d7b7db864bd3857))
+
 ## [0.32.1](https://github.com/mhmdxsadk/latch/compare/v0.32.0...v0.32.1) (2026-12-06)
 
 
