@@ -37,6 +37,18 @@ die() {
 
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed"; }
 
+# installed_config prints the config file the installed latch service starts
+# with: the --config in its ExecStart (a drop-in may have moved it), else the
+# default. Run it before the unit file is replaced.
+installed_config() {
+	out=$(systemctl show --property=ExecStart --value latch 2>/dev/null || true)
+	found=$(printf '%s\n' "$out" | sed -n 's/.*argv\[\]=[^;]*--config[= ]\([^ ;]*\).*/\1/p' | head -n 1)
+	case "$found" in
+	/*) printf '%s' "$found" ;;
+	*) printf '%s' "$CONFIG_DIR/config.yaml" ;;
+	esac
+}
+
 sha256_check() {
 	if command -v sha256sum >/dev/null 2>&1; then
 		sha256sum -c "$1" >/dev/null
@@ -134,8 +146,9 @@ main() {
 	# The service runs as root; members of the client group may connect to the
 	# agent socket. An existing config decides the group; never create a
 	# second one beside it.
-	if [ -r "$CONFIG_DIR/config.yaml" ]; then
-		existing=$(sed -n 's/^[[:space:]]*socket_group:[[:space:]]*\([A-Za-z0-9_-]*\).*/\1/p' "$CONFIG_DIR/config.yaml" | head -n 1)
+	config_file=$(installed_config)
+	if [ -r "$config_file" ]; then
+		existing=$(sed -n 's/^[[:space:]]*socket_group:[[:space:]]*\([A-Za-z0-9_-]*\).*/\1/p' "$config_file" | head -n 1)
 		[ -z "$existing" ] || CLIENT_GROUP="$existing"
 	fi
 	getent group "$CLIENT_GROUP" >/dev/null || groupadd --system "$CLIENT_GROUP"
@@ -178,13 +191,17 @@ main() {
 	chown root:root "$STATE_DIR"
 	chmod 0700 "$STATE_DIR"
 
+	# An existing install is judged by the file its service really starts
+	# with, which may live outside $CONFIG_DIR; the example is written only
+	# when that file is missing.
 	fresh=0
-	if [ ! -e "$CONFIG_DIR/config.yaml" ]; then
+	if [ ! -e "$config_file" ]; then
 		fresh=1
-		install -m 0600 -o root -g root "$tmp/config/example.yaml" "$CONFIG_DIR/config.yaml"
+		install -d -m 0700 -o root -g root "$(dirname "$config_file")"
+		install -m 0600 -o root -g root "$tmp/config/example.yaml" "$config_file"
 	else
-		chown root:root "$CONFIG_DIR/config.yaml"
-		chmod 0600 "$CONFIG_DIR/config.yaml"
+		chown root:root "$config_file"
+		chmod 0600 "$config_file"
 	fi
 
 	if [ "$telegram" -eq 1 ]; then
@@ -198,8 +215,8 @@ main() {
 		cat <<EOF
 
 Next steps:
-  1. Edit $CONFIG_DIR/config.yaml and list the resources the agent may see.
-  2. sudo latch validate --config $CONFIG_DIR/config.yaml
+  1. Edit $config_file and list the resources the agent may see.
+  2. sudo latch validate --config $config_file
   3. sudo systemctl enable --now latch
   4. sudo latch doctor
 
