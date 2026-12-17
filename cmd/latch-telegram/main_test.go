@@ -460,7 +460,7 @@ func TestDoctor(t *testing.T) {
 		stat:    os.Stat,
 	}
 	var out bytes.Buffer
-	if doctor(context.Background(), cfg, in, &out) {
+	if doctor(context.Background(), cfg, in, &out, false) {
 		t.Fatal("passed with problems")
 	}
 	for _, want := range []string{
@@ -471,6 +471,38 @@ func TestDoctor(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestDoctorColors(t *testing.T) {
+	cfg := &Config{OwnerID: 1, TokenFile: "/t", AdminSocket: "/run/latch/admin.sock", StateDir: filepath.Join(t.TempDir(), "state")}
+	pass := checks{
+		euid:    func() int { return 0 },
+		token:   func(*Config) (string, error) { return "t", nil },
+		botMe:   func(context.Context, string) error { return nil },
+		pending: func(context.Context, string) error { return nil },
+		account: func(string) (tgchat.Account, error) { return tgchat.Account{}, nil },
+		stat:    os.Stat,
+	}
+	var out bytes.Buffer
+	doctor(context.Background(), cfg, pass, &out, true)
+	for _, want := range []string{"\x1b[32mOK  \x1b[0m  config valid", "\x1b[32mOK  \x1b[0m  paired with Telegram user 1", "\x1b[32mAll checks passed.\x1b[0m"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("colored output lacks %q:\n%q", want, out.String())
+		}
+	}
+	fail := pass
+	fail.pending = func(context.Context, string) error { return errors.New("refused") }
+	out.Reset()
+	doctor(context.Background(), cfg, fail, &out, true)
+	for _, want := range []string{"\x1b[31mFAIL\x1b[0m  admin socket", "\x1b[31m1 problem found.\x1b[0m"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("colored output lacks %q:\n%q", want, out.String())
+		}
+	}
+	// A buffer is not a terminal: no escape codes.
+	if useColor(&out) {
+		t.Error("a buffer got colors")
 	}
 }
 

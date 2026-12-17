@@ -44,22 +44,44 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		account: tgchat.LookupAccount,
 		stat:    os.Stat,
 	}
-	if !doctor(ctx, cfg, in, stdout) {
+	if !doctor(ctx, cfg, in, stdout, useColor(stdout)) {
 		return 1
 	}
 	return 0
 }
 
-// doctor prints one plain OK or FAIL line per check, like latch doctor.
-func doctor(ctx context.Context, cfg *Config, in checks, out io.Writer) bool {
+// useColor reports whether w is a terminal that should get ANSI colors.
+// NO_COLOR (https://no-color.org) and TERM=dumb turn them off.
+func useColor(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// doctor prints one OK or FAIL line per check, like latch doctor, in green
+// and red when color is set.
+func doctor(ctx context.Context, cfg *Config, in checks, out io.Writer, color bool) bool {
 	failed := 0
+	paint := func(code, s string) string {
+		if !color {
+			return s
+		}
+		return "\x1b[" + code + "m" + s + "\x1b[0m"
+	}
+	// ok prints a passing line that needs no check of its own.
+	ok := func(format string, a ...any) {
+		fmt.Fprintf(out, "%s  %s\n", paint("32", "OK  "), fmt.Sprintf(format, a...))
+	}
 	check := func(name string, err error, hint string) {
 		if err == nil {
-			fmt.Fprintf(out, "OK    %s\n", name)
+			ok("%s", name)
 			return
 		}
 		failed++
-		fmt.Fprintf(out, "FAIL  %s\n      %s\n", name, err)
+		fmt.Fprintf(out, "%s  %s\n      %s\n", paint("31", "FAIL"), name, err)
 		if hint != "" {
 			fmt.Fprintf(out, "      fix: %s\n", hint)
 		}
@@ -84,9 +106,9 @@ func doctor(ctx context.Context, cfg *Config, in checks, out io.Writer) bool {
 		check("bot token accepted by Telegram", in.botMe(ctx, tok), "check the token, and that this server can reach api.telegram.org")
 	}
 	if cfg.OwnerID == 0 {
-		fmt.Fprintln(out, "OK    not paired yet (message the bot, then run the command it sends)")
+		ok("not paired yet (message the bot, then run the command it sends)")
 	} else {
-		fmt.Fprintf(out, "OK    paired with Telegram user %d\n", cfg.OwnerID)
+		ok("paired with Telegram user %d", cfg.OwnerID)
 	}
 	check("admin socket "+cfg.AdminSocket, in.pending(ctx, cfg.AdminSocket), "is the latch service running? run doctor as root")
 
@@ -104,7 +126,7 @@ func doctor(ctx context.Context, cfg *Config, in checks, out io.Writer) bool {
 	}
 
 	if a := cfg.Agent; a == nil {
-		fmt.Fprintln(out, "OK    chat with the agent is off (no agent section); approvals only")
+		ok("chat with the agent is off (no agent section); approvals only")
 	} else {
 		_, err := in.account(a.User)
 		check("agent account "+a.User, err, "create the account, or set agent.user to the account the agent runs as")
@@ -122,18 +144,18 @@ func doctor(ctx context.Context, cfg *Config, in checks, out io.Writer) bool {
 			_, err = in.stat(r.Config)
 			check("review config "+r.Config, err, "create the reviewer team file (see config/reviewer.example.yaml), or remove agent.review")
 		} else {
-			fmt.Fprintln(out, "OK    automatic review is off (no agent.review): every change asks you")
+			ok("automatic review is off (no agent.review): every change asks you")
 		}
 	}
 
 	fmt.Fprintln(out)
 	switch failed {
 	case 0:
-		fmt.Fprintln(out, "All checks passed.")
+		fmt.Fprintln(out, paint("32", "All checks passed."))
 	case 1:
-		fmt.Fprintln(out, "1 problem found.")
+		fmt.Fprintln(out, paint("31", "1 problem found."))
 	default:
-		fmt.Fprintf(out, "%d problems found.\n", failed)
+		fmt.Fprintln(out, paint("31", fmt.Sprintf("%d problems found.", failed)))
 	}
 	return failed == 0
 }
