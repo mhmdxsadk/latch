@@ -167,9 +167,13 @@ main() {
 
 	install -m 0755 "$tmp/latch" "$PREFIX/latch"
 	install -m 0644 "$tmp/packaging/systemd/latch.service" /etc/systemd/system/latch.service
-	install -d -m 0700 -o root -g root "$CONFIG_DIR"
-	chown root:root "$CONFIG_DIR"
-	chmod 0700 "$CONFIG_DIR"
+	# The default config folder is only kept (and locked down) when the config
+	# lives there; a config moved elsewhere by a unit drop-in leaves it alone.
+	if [ "$(dirname "$config_file")" = "$CONFIG_DIR" ]; then
+		install -d -m 0700 -o root -g root "$CONFIG_DIR"
+		chown root:root "$CONFIG_DIR"
+		chmod 0700 "$CONFIG_DIR"
+	fi
 	# Backups of the files Latch changes live here. Latch refuses a symlinked
 	# or group/world-accessible folder, so do not create one.
 	if [ -L "$STATE_DIR" ]; then
