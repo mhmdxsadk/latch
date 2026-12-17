@@ -8,7 +8,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/mhmdxsadk/latch/internal/admin"
+	"github.com/mhmdxsadk/latch/api"
+
 	"github.com/mhmdxsadk/latch/internal/tgapi"
 	"github.com/mhmdxsadk/latch/internal/tgchat"
 )
@@ -38,7 +39,7 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 			return err
 		},
 		pending: func(ctx context.Context, socket string) error {
-			_, err := admin.NewClient(socket).Pending(ctx)
+			_, err := api.NewClient(socket).Pending(ctx)
 			return err
 		},
 		account: tgchat.LookupAccount,

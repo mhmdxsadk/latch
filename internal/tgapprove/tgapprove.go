@@ -29,7 +29,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/mhmdxsadk/latch/internal/admin"
+	"github.com/mhmdxsadk/latch/api"
+
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/review"
 	"github.com/mhmdxsadk/latch/internal/textsafe"
@@ -240,7 +241,7 @@ func (a *Approver) Poll(ctx context.Context) error {
 			continue
 		}
 		r, err := a.o.Admin.Get(ctx, id)
-		if admin.IsNotFound(err) {
+		if api.IsNotFound(err) {
 			a.goneLocked(ctx, id, s)
 			continue
 		}
@@ -375,7 +376,7 @@ func (a *Approver) decide(ctx context.Context, approve bool, id int64, fp string
 	defer a.mu.Unlock()
 	r, err := a.o.Admin.Get(ctx, id)
 	switch {
-	case admin.IsNotFound(err):
+	case api.IsNotFound(err):
 		if s, ok := a.state.Requests[id]; ok && s.Message != 0 && !s.Final {
 			a.goneLocked(ctx, id, s)
 			_ = a.saveLocked()
@@ -400,7 +401,7 @@ func (a *Approver) decide(ctx context.Context, approve bool, id int64, fp string
 		verb, do = "Approved", a.o.Admin.Approve
 	}
 	got, err := do(ctx, id)
-	var ae *admin.APIError
+	var ae *api.APIError
 	switch {
 	case errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Message == approval.ErrBusy.Error():
 		return fmt.Sprintf("Another change to %s is running. Try again in a moment.", textsafe.Line(r.Resource.Name))

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mhmdxsadk/latch/api"
+
 	"github.com/mhmdxsadk/latch/internal/admin"
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/audit"
@@ -101,7 +103,7 @@ func (h *harness) serve(store *approval.Store) {
 
 func (h *harness) approver() *Approver {
 	h.t.Helper()
-	c := admin.NewClient(h.sock)
+	c := api.NewClient(h.sock)
 	c.Via = approval.ViaTelegram
 	a, err := New(Options{
 		Admin: c, Bot: h.tg.Client(), Chat: owner, StatePath: h.state, Location: time.UTC,

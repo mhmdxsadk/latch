@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mhmdxsadk/latch/api"
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/audit"
 )
@@ -37,7 +38,13 @@ func (a action) Execute(context.Context) (approval.Result, error) {
 }
 
 // serve runs the handler on a Unix socket whose connections carry peer.
-func serve(t *testing.T, store *approval.Store, peer *audit.Peer) *Client {
+func serve(t *testing.T, store *approval.Store, peer *audit.Peer) *api.Client {
+	t.Helper()
+	return api.NewClient(serveSocket(t, store, peer))
+}
+
+// serveSocket is serve for tests that speak raw HTTP; it returns the socket path.
+func serveSocket(t *testing.T, store *approval.Store, peer *audit.Peer) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "la")
 	if err != nil {
@@ -61,7 +68,7 @@ func serve(t *testing.T, store *approval.Store, peer *audit.Peer) *Client {
 	}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	return NewClient(path)
+	return path
 }
 
 func TestApproveDenyAndList(t *testing.T) {
@@ -82,7 +89,7 @@ func TestApproveDenyAndList(t *testing.T) {
 	if err != nil || got.Status != approval.StatusRunning {
 		t.Fatalf("%v %+v", err, got)
 	}
-	if _, err := c.Approve(ctx, a.ID); err == nil || IsNotFound(err) || !strings.Contains(err.Error(), "not pending") {
+	if _, err := c.Approve(ctx, a.ID); err == nil || api.IsNotFound(err) || !strings.Contains(err.Error(), "not pending") {
 		t.Errorf("second approve: %v", err)
 	}
 	if d, err := c.Deny(ctx, b.ID); err != nil || d.Status != approval.StatusDenied {
@@ -92,7 +99,7 @@ func TestApproveDenyAndList(t *testing.T) {
 	if runs.Load() != 1 {
 		t.Errorf("runs = %d", runs.Load())
 	}
-	if _, err := c.Approve(ctx, 99); !IsNotFound(err) || err.Error() != "not found or expired" {
+	if _, err := c.Approve(ctx, 99); !api.IsNotFound(err) || err.Error() != "not found or expired" {
 		t.Errorf("unknown id: %v", err)
 	}
 	if p, _ := c.Pending(ctx); len(p) != 0 {
@@ -121,7 +128,7 @@ func TestDecisionsRecordVia(t *testing.T) {
 		t.Fatalf("%v %+v", err, got)
 	}
 	c.Via = "email"
-	var ae *APIError
+	var ae *api.APIError
 	if _, err := c.Approve(ctx, b.ID); !errors.As(err, &ae) || ae.Status != http.StatusBadRequest {
 		t.Fatalf("bad via: %v", err)
 	}
@@ -149,7 +156,7 @@ func TestDecisionsNeedAVerifiedPeer(t *testing.T) {
 	var runs atomic.Int32
 	a, _ := store.Submit(context.Background(), approval.Requester{}, action{name: "web", runs: &runs})
 	c := serve(t, store, nil)
-	var ae *APIError
+	var ae *api.APIError
 	if _, err := c.Approve(context.Background(), a.ID); !errors.As(err, &ae) || ae.Status != http.StatusForbidden {
 		t.Fatalf("err = %v", err)
 	}
@@ -163,7 +170,11 @@ func TestRoutesAreFixed(t *testing.T) {
 	store := approval.New(approval.Options{})
 	var runs atomic.Int32
 	a, _ := store.Submit(context.Background(), approval.Requester{}, action{name: "web", runs: &runs})
-	c := serve(t, store, &audit.Peer{UID: 0})
+	sock := serveSocket(t, store, &audit.Peer{UID: 0})
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", sock)
+	}}}
 	id := strconv.FormatInt(a.ID, 10)
 	for _, tc := range []struct {
 		method, path string
@@ -180,7 +191,7 @@ func TestRoutesAreFixed(t *testing.T) {
 		{"GET", "/", http.StatusNotFound},
 	} {
 		req, _ := http.NewRequest(tc.method, "http://latch-admin"+tc.path, nil)
-		resp, err := c.http.Do(req)
+		resp, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

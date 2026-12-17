@@ -25,7 +25,8 @@ import (
 	"time"
 	_ "time/tzdata" // time_zone works even where the system has no zone files
 
-	"github.com/mhmdxsadk/latch/internal/admin"
+	"github.com/mhmdxsadk/latch/api"
+
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/chatgptauth"
 	"github.com/mhmdxsadk/latch/internal/review"
@@ -321,7 +322,7 @@ func newBridge(cfg *Config, bot *tgapi.Client, log *slog.Logger) (*bridge, error
 		}
 		b.login = newLoginDesk(bot, cfg.OwnerID, log, write, verify)
 	}
-	client := admin.NewClient(cfg.AdminSocket)
+	client := api.NewClient(cfg.AdminSocket)
 	client.Via = approval.ViaTelegram
 	opts := tgapprove.Options{
 		Admin:     client,

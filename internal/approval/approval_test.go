@@ -83,11 +83,11 @@ func (f *fakeAction) Execute(ctx context.Context) (Result, error) {
 }
 
 func restart(name string, n *atomic.Int32) *fakeAction {
-	return &fakeAction{kind: "docker_restart", res: Resource{"container", name}, mode: RateLimited, executed: n}
+	return &fakeAction{kind: "docker_restart", res: Resource{Type: "container", Name: name}, mode: RateLimited, executed: n}
 }
 
 func stop(name string, n *atomic.Int32) *fakeAction {
-	return &fakeAction{kind: "docker_stop", res: Resource{"container", name}, mode: Always, executed: n}
+	return &fakeAction{kind: "docker_stop", res: Resource{Type: "container", Name: name}, mode: Always, executed: n}
 }
 
 type harness struct {
@@ -227,7 +227,7 @@ func TestApproveExecutesExactlyTheStoredActionOnce(t *testing.T) {
 	h := newStore(t, Options{})
 	var n atomic.Int32
 	a := stop("web", &n)
-	a.params = []Param{{"timeout", "30s"}}
+	a.params = []Param{{Name: "timeout", Value: "30s"}}
 	r, _ := h.s.Submit(context.Background(), agent, a)
 	// The snapshot is a copy: changing it changes nothing.
 	r.Params[0].Value = "0s"
@@ -520,7 +520,7 @@ func TestExecutionPanicReleasesLock(t *testing.T) {
 type panicking struct{}
 
 func (panicking) Kind() string                            { return "docker_restart" }
-func (panicking) Resource() Resource                      { return Resource{"container", "web"} }
+func (panicking) Resource() Resource                      { return Resource{Type: "container", Name: "web"} }
 func (panicking) Params() []Param                         { return nil }
 func (panicking) Describe() []string                      { return nil }
 func (panicking) Mode() Mode                              { return RateLimited }

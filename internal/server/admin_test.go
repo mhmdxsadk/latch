@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mhmdxsadk/latch/api"
+
 	"github.com/mhmdxsadk/latch/internal/admin"
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/audit"
@@ -109,7 +111,7 @@ func TestAdminSocketRefusesNonRootPeer(t *testing.T) {
 // the verified uid as approver.
 func TestAdminSocketServesVerifiedPeer(t *testing.T) {
 	p, _, _ := startAdmin(t, func(peercred.Cred) bool { return true })
-	reqs, err := admin.NewClient(p).Pending(context.Background())
+	reqs, err := api.NewClient(p).Pending(context.Background())
 	if err != nil || len(reqs) != 0 {
 		t.Fatalf("%v %+v", err, reqs)
 	}

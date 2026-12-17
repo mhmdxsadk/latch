@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mhmdxsadk/latch/api"
 	"github.com/mhmdxsadk/latch/internal/audit"
 )
 
@@ -36,29 +37,23 @@ const (
 	RateLimited
 )
 
-// Resource names what an Action changes.
-type Resource struct {
-	Type string `json:"type"` // "container", "unit", later "file"
-	Name string `json:"name"`
-}
+// The request types are public (package api) because the admin socket speaks
+// them; they are aliases here so the rest of Latch is unchanged.
+type (
+	// Resource names what an Action changes.
+	Resource = api.Resource
+	// Param is one named parameter of an Action, shown to the owner. Never
+	// put a secret or file content in a Param: Params are returned by the
+	// admin API and the agent-facing status tools.
+	Param = api.Param
+	// Result is what an execution produced. Every field must be safe to show
+	// the agent: fixed text, validated names, or host text that went through
+	// textsafe and redact.
+	Result = api.Result
+)
 
-func (r Resource) key() string { return r.Type + "/" + r.Name }
-
-// Param is one named parameter of an Action, shown to the owner. Never put a
-// secret or file content in a Param: Params are returned by the admin API and
-// the agent-facing status tools.
-type Param struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// Result is what an execution produced. Every field must be safe to show the
-// agent: fixed text, validated names, or host text that went through
-// textsafe and redact.
-type Result struct {
-	Summary string   `json:"summary"`
-	Details []string `json:"details,omitempty"`
-}
+// resourceKey is the lock and rate-limit key of a resource.
+func resourceKey(r Resource) string { return r.Type + "/" + r.Name }
 
 // Action is one change, fully validated when it is built. Implementations
 // must be immutable: the store keeps the value and approval executes exactly
@@ -93,48 +88,24 @@ type RunsOnTimeout interface {
 }
 
 // Status is the state of a request.
-type Status string
+type Status = api.Status
 
 const (
-	StatusPending  Status = "pending"
-	StatusApproved Status = "approved" // approved, about to run
-	StatusRunning  Status = "running"
-	StatusDone     Status = "done"
-	StatusFailed   Status = "failed"
-	StatusDenied   Status = "denied"
-	StatusExpired  Status = "expired"
+	StatusPending  = api.StatusPending
+	StatusApproved = api.StatusApproved // approved, about to run
+	StatusRunning  = api.StatusRunning
+	StatusDone     = api.StatusDone
+	StatusFailed   = api.StatusFailed
+	StatusDenied   = api.StatusDenied
+	StatusExpired  = api.StatusExpired
 )
 
 // Requester is who asked for a change (kernel-verified peer).
-type Requester struct {
-	UID uint32 `json:"uid"`
-	PID int32  `json:"pid"`
-}
+type Requester = api.Requester
 
 // Request is a snapshot of one request. It is a copy; changing it changes
 // nothing in the store.
-type Request struct {
-	ID            int64    `json:"id"`
-	Action        string   `json:"action"`
-	Resource      Resource `json:"resource"`
-	Params        []Param  `json:"params"`
-	Details       []string `json:"details"`
-	NeedsApproval bool     `json:"needs_approval"`
-	// RunsOnTimeout means the request runs at ExpiresAt unless denied.
-	RunsOnTimeout bool      `json:"runs_on_timeout,omitempty"`
-	Status        Status    `json:"status"`
-	RequestedBy   Requester `json:"requested_by"`
-	CreatedAt     time.Time `json:"created_at"`
-	ExpiresAt     time.Time `json:"expires_at,omitzero"`
-	DecidedAt     time.Time `json:"decided_at,omitzero"`
-	DecidedBy     *uint32   `json:"decided_by,omitempty"`
-	// DecidedVia is where the decision came from: ViaCLI or ViaTelegram for
-	// the owner, ViaAuto for the bridge's automatic review.
-	DecidedVia string    `json:"decided_via,omitempty"`
-	StartedAt  time.Time `json:"started_at,omitzero"`
-	FinishedAt time.Time `json:"finished_at,omitzero"`
-	Result     *Result   `json:"result,omitempty"`
-}
+type Request = api.Request
 
 // ChangeTools are the agent tools whose calls become requests: everything
 // that can change the server. Anything that must never change the server,
@@ -148,11 +119,9 @@ var ChangeTools = []string{
 
 // Where an owner's decision came from.
 const (
-	ViaCLI      = "cli"
-	ViaTelegram = "telegram"
-	// ViaAuto marks an approval the chat bridge gave after its own review
-	// judged the change safe. The owner did not decide it.
-	ViaAuto = "auto"
+	ViaCLI      = api.ViaCLI
+	ViaTelegram = api.ViaTelegram
+	ViaAuto     = api.ViaAuto
 )
 
 // Decider is who decided a request: the kernel-verified uid of the admin
@@ -280,7 +249,7 @@ func (s *Store) Submit(ctx context.Context, who Requester, a Action) (Request, e
 		return Request{}, err
 	}
 	res := a.Resource()
-	key := res.key()
+	key := resourceKey(res)
 
 	s.mu.Lock()
 	now := s.o.Now()
@@ -324,7 +293,7 @@ func (s *Store) Submit(ctx context.Context, who Requester, a Action) (Request, e
 	s.nextID++
 	s.entries[e.req.ID] = e
 	s.order = append(s.order, e.req.ID)
-	s.o.Audit.ActionRequested(ctx, e.req.ID, e.req.Action, res.key(), needs, audit.Peer{UID: who.UID, PID: who.PID})
+	s.o.Audit.ActionRequested(ctx, e.req.ID, e.req.Action, resourceKey(res), needs, audit.Peer{UID: who.UID, PID: who.PID})
 	if needs {
 		e.req.ExpiresAt = now.Add(s.o.Expiry)
 		if r, ok := a.(RunsOnTimeout); ok {
@@ -362,7 +331,7 @@ func (s *Store) Approve(ctx context.Context, id int64, by Decider) (Request, err
 	if err != nil {
 		return Request{}, err
 	}
-	key := e.req.Resource.key()
+	key := resourceKey(e.req.Resource)
 	if s.busy[key] {
 		return Request{}, ErrBusy
 	}
@@ -536,7 +505,7 @@ func (s *Store) sweepLocked(ctx context.Context, now time.Time) {
 		if e.req.RunsOnTimeout {
 			// Runs as if approved; a busy resource is tried again on the
 			// next sweep.
-			key := e.req.Resource.key()
+			key := resourceKey(e.req.Resource)
 			if !s.busy[key] {
 				e.req.Status = StatusApproved
 				e.req.DecidedAt = now

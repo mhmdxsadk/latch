@@ -11,7 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mhmdxsadk/latch/internal/admin"
+	"github.com/mhmdxsadk/latch/api"
+
 	"github.com/mhmdxsadk/latch/internal/approval"
 	"github.com/mhmdxsadk/latch/internal/config"
 	"github.com/mhmdxsadk/latch/internal/textsafe"
@@ -50,16 +51,16 @@ func connError(stderr io.Writer, sock string, err error) {
 }
 
 func cmdPending(args []string, stdout, stderr io.Writer) int {
-	return listCommand("pending", args, stdout, stderr, (*admin.Client).Pending, printPending)
+	return listCommand("pending", args, stdout, stderr, (*api.Client).Pending, printPending)
 }
 
 func cmdRequests(args []string, stdout, stderr io.Writer) int {
-	return listCommand("requests", args, stdout, stderr, (*admin.Client).Recent, printRequests)
+	return listCommand("requests", args, stdout, stderr, (*api.Client).Recent, printRequests)
 }
 
 // listCommand runs a command that fetches requests and prints them.
 func listCommand(name string, args []string, stdout, stderr io.Writer,
-	fetch func(*admin.Client, context.Context) ([]approval.Request, error),
+	fetch func(*api.Client, context.Context) ([]approval.Request, error),
 	print func(io.Writer, []approval.Request, time.Time)) int {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -77,8 +78,8 @@ func listCommand(name string, args []string, stdout, stderr io.Writer,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), adminTimeout)
 	defer cancel()
-	reqs, err := fetch(admin.NewClient(sock), ctx)
-	var ae *admin.APIError
+	reqs, err := fetch(api.NewClient(sock), ctx)
+	var ae *api.APIError
 	switch {
 	case errors.As(err, &ae):
 		fmt.Fprintf(stderr, "latch: %s\n", ae.Message)
@@ -196,13 +197,13 @@ func cmdDecide(verb string, args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), adminTimeout)
 	defer cancel()
-	c := admin.NewClient(sock)
+	c := api.NewClient(sock)
 	do, past := c.Approve, "approved"
 	if verb == "deny" {
 		do, past = c.Deny, "denied"
 	}
 	_, err = do(ctx, id)
-	var ae *admin.APIError
+	var ae *api.APIError
 	switch {
 	case errors.As(err, &ae):
 		fmt.Fprintf(stderr, "latch: request %d: %s\n", id, ae.Message)
