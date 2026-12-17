@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.1](https://github.com/mhmdxsadk/latch/compare/v0.34.0...v0.34.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **installer:** leave /etc/latch alone when the config lives elsewhere ([dd562dc](https://github.com/mhmdxsadk/latch/commit/dd562dc0aeb2cc6c86ecdb3ef3ad4fb0463623d6))
+
 ## [0.34.0](https://github.com/mhmdxsadk/latch/compare/v0.33.1...v0.34.0) (2026-12-17)
 
 
