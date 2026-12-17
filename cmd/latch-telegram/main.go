@@ -33,6 +33,7 @@ import (
 	"github.com/mhmdxsadk/latch/internal/tgapi"
 	"github.com/mhmdxsadk/latch/internal/tgapprove"
 	"github.com/mhmdxsadk/latch/internal/tgchat"
+	"github.com/mhmdxsadk/latch/internal/unitconfig"
 )
 
 // Set by GoReleaser via -ldflags.
@@ -87,14 +88,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func configFlag(fs *flag.FlagSet) *string {
-	return fs.String("config", defaultConfig, "path to the configuration file")
+// configFlag adds --config. Without it the commands read the file the
+// latch-telegram service starts with (its unit's ExecStart), so a config that
+// lives elsewhere needs no flag; /etc/latch/telegram.yaml when there is no such
+// unit.
+func configFlag(fs *flag.FlagSet, args []string) *string {
+	return fs.String("config", defaultPath(args), "path to the configuration file")
+}
+
+// defaultPath is the config path used when --config is not given.
+func defaultPath(args []string) string {
+	return unitconfig.Default("latch-telegram.service", defaultConfig, args)
 }
 
 func load(name string, args []string, stderr io.Writer) (*Config, string, bool) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := configFlag(fs)
+	path := configFlag(fs, args)
 	if err := fs.Parse(args); err != nil {
 		return nil, "", false
 	}
@@ -233,7 +243,7 @@ func newBridge(cfg *Config, bot *tgapi.Client, log *slog.Logger) (*bridge, error
 			extra = []tgapi.Command{loginCommand}
 		}
 		historyDir := filepath.Join(cfg.StateDir, "history")
-		if err := os.MkdirAll(historyDir, 0o700); err != nil {
+		if err := os.MkdirAll(historyDir, 0o700); err != nil { //nolint:gosec // a path from the owner's config; the config location is the unit's own ExecStart
 			return nil, err
 		}
 		b.chat, err = tgchat.New(tgchat.Options{

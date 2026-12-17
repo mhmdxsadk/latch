@@ -21,8 +21,8 @@ const adminTimeout = 30 * time.Second
 
 // adminFlags adds --config and --admin-socket. The socket path comes from the
 // flag, or else from server.admin_socket in the config.
-func adminFlags(fs *flag.FlagSet) func(stderr io.Writer) (string, bool) {
-	path := configFlag(fs)
+func adminFlags(fs *flag.FlagSet, args []string) func(stderr io.Writer) (string, bool) {
+	path := configFlag(fs, args)
 	sock := fs.String("admin-socket", "", "path to the admin socket (default: server.admin_socket from the config)")
 	return func(stderr io.Writer) (string, bool) {
 		if *sock != "" {
@@ -63,7 +63,7 @@ func listCommand(name string, args []string, stdout, stderr io.Writer,
 	print func(io.Writer, []approval.Request, time.Time)) int {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	socket := adminFlags(fs)
+	socket := adminFlags(fs, args)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -177,7 +177,7 @@ func in(d time.Duration) string  { return "in " + span(d) }
 func cmdDecide(verb string, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	socket := adminFlags(fs)
+	socket := adminFlags(fs, args)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}

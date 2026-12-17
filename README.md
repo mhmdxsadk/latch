@@ -32,6 +32,11 @@ sudo systemctl enable --now latch
 sudo latch doctor
 ```
 
+Without `--config`, `latch` and `latch-telegram` use the file their systemd
+service starts with. To keep the config elsewhere, override `ExecStart` in a
+unit drop-in and every command follows it. If there is no such unit, they use
+`/etc/latch/config.yaml` and `/etc/latch/telegram.yaml`.
+
 ## Connect an agent
 
 The agent runs as a normal Linux user in `socket_group`, which defaults to

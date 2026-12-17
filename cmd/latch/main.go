@@ -29,6 +29,7 @@ import (
 	"github.com/mhmdxsadk/latch/internal/ports"
 	"github.com/mhmdxsadk/latch/internal/server"
 	"github.com/mhmdxsadk/latch/internal/systemd"
+	"github.com/mhmdxsadk/latch/internal/unitconfig"
 )
 
 // Set by GoReleaser via -ldflags.
@@ -116,14 +117,19 @@ func printConfigProblems(w io.Writer, path string, err error) {
 	}
 }
 
-func configFlag(fs *flag.FlagSet) *string {
-	return fs.String("config", "/etc/latch/config.yaml", "path to the configuration file")
+const defaultConfig = "/etc/latch/config.yaml"
+
+// configFlag adds --config. Without it the commands read the file the latch
+// service starts with (its unit's ExecStart), so a config that lives elsewhere
+// needs no flag; /etc/latch/config.yaml when there is no such unit.
+func configFlag(fs *flag.FlagSet, args []string) *string {
+	return fs.String("config", unitconfig.Default("latch.service", defaultConfig, args), "path to the configuration file")
 }
 
 func cmdValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := configFlag(fs)
+	path := configFlag(fs, args)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -154,7 +160,7 @@ func newFileGuard(cfg *config.Config, configPath string, folders files.Folders, 
 func cmdServe(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := configFlag(fs)
+	path := configFlag(fs, args)
 	stdio := fs.Bool("stdio", false, "serve a single client on stdin/stdout (development only; no privilege separation)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -168,7 +174,7 @@ func cmdServe(args []string, stderr io.Writer) int {
 
 	auditOut := stderr
 	if cfg.Audit.File != "" {
-		f, err := os.OpenFile(cfg.Audit.File, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(cfg.Audit.File, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // a path from the owner's config; the config location is the unit's own ExecStart
 		if err != nil {
 			fmt.Fprintf(stderr, "latch: open audit log: %v\n", err)
 			return 1

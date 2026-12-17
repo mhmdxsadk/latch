@@ -128,7 +128,7 @@ func cmdPair(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, "Usage: latch-telegram pair [flags] [CODE]\n\nFlags:\n")
 		fs.PrintDefaults()
 	}
-	path := configFlag(fs)
+	path := configFlag(fs, args)
 	yes := fs.Bool("yes", false, "pair without asking whether the account is yours")
 	if err := fs.Parse(args); err != nil {
 		return 2

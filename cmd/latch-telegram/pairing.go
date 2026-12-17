@@ -31,7 +31,7 @@ var safePath = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 // pairCommand is the command the owner runs on the server for code.
 func pairCommand(configPath, code string) string {
 	cmd := "sudo latch-telegram pair"
-	if configPath != defaultConfig && safePath.MatchString(configPath) {
+	if configPath != defaultConfig && configPath != defaultPath(nil) && safePath.MatchString(configPath) {
 		cmd += " --config " + configPath
 	}
 	if code == "" {

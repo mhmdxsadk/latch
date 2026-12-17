@@ -41,7 +41,7 @@ type integrations struct {
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	path := configFlag(fs)
+	path := configFlag(fs, args)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -121,7 +121,7 @@ func (r *report) warn(name, detail, hint string) {
 func (r *report) checkDir(name, dir string) {
 	const dirHint = "Use a dedicated directory that other accounts cannot write to."
 	name += " " + dir
-	switch fi, err := os.Stat(dir); {
+	switch fi, err := os.Stat(dir); { //nolint:gosec // a path from the owner's config; the config location is the unit's own ExecStart
 	case errors.Is(err, os.ErrNotExist):
 		r.check(name, err, "The service creates it when it starts, so this is expected before the first start.")
 	case err != nil:
